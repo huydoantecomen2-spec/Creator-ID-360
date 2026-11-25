@@ -24,6 +24,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("x86")) include("x86_64") // chỉ để chụp màn hình trên máy ảo (workflow ui-shots)
             isUniversalApk = false
         }
     }
