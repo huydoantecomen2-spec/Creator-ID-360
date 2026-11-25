@@ -29,6 +29,15 @@ android {
         }
     }
 
+    // Khoá ký cố định (khoá debug, không bí mật): mọi bản build từ 0.9.0 cùng chữ ký nên cài đè được, giữ lịch sử,
+    // preset, ghép nối. Bản 0.8.1 trở về trước ký bằng khoá ngẫu nhiên của máy build nên phải gỡ một lần.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("beautyhdr-debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

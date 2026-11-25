@@ -2,6 +2,8 @@
 name: UI shots
 on:
   workflow_dispatch:
+  push:
+    branches: ['ui-*']
 permissions:
   contents: write
 jobs:
