@@ -241,6 +241,7 @@ private fun Controls(vm: EditorViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LabeledSlider(
     label: String, value: Double, range: ClosedFloatingPointRange<Float>, enabled: Boolean, decimals: Int = 2,
