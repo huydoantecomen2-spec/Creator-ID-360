@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -47,13 +48,15 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
     val beforeImg = remember(before) { before.asImageBitmap() }
     val afterImg = remember(after) { after?.asImageBitmap() }
     var split by remember { mutableFloatStateOf(0.5f) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
+    // đổi ảnh thì về vừa khung
+    var zoom by remember(before, after) { mutableFloatStateOf(1f) }
+    var pan by remember(before, after) { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
 
     Box(
         modifier
+            .clipToBounds() // ảnh zoom không được vẽ đè lên thanh tiêu đề hay bảng điều khiển
             .background(Color(0xFF111111))
             .onSizeChanged { box = it }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }) }
@@ -61,12 +64,15 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
                 detectTransformGestures { centroid, p, z, _ ->
                     val nz = (zoom * z).coerceIn(1f, 8f)
                     // zoom quanh điểm giữa hai ngón
-                    pan = if (nz <= 1f) Offset.Zero else centroid - (centroid - pan) * (nz / zoom) + p
+                    val np = if (nz <= 1f) Offset.Zero else centroid - (centroid - pan) * (nz / zoom) + p
+                    // không cho kéo ảnh ra khỏi khung
+                    pan = Offset(np.x.coerceIn(size.width * (1 - nz), 0f), np.y.coerceIn(size.height * (1 - nz), 0f))
                     zoom = nz
                 }
             }
     ) {
-        val ref = afterImg ?: beforeImg
+        // Khung theo ảnh gốc; ảnh sau (có thể đã phóng 2×/4×) vẽ đúng vào cùng khung đó để hai bên khớp từng điểm
+        val ref = beforeImg
         Canvas(Modifier.fillMaxSize()) {
             val k = min(size.width / ref.width, size.height / ref.height)
             val w = ref.width * k

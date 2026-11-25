@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,6 +48,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -129,7 +135,10 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
             return@Scaffold
         }
         Column(Modifier.padding(pad).fillMaxSize()) {
-            CompareView(orig, vm.current?.bitmap, Modifier.fillMaxWidth().weight(1f))
+            // khung ảnh đúng tỉ lệ ảnh, nằm giữa vùng trên; không còn viền đen thừa
+            Box(Modifier.fillMaxWidth().weight(1.2f), contentAlignment = Alignment.Center) {
+                CompareView(orig, vm.current?.bitmap, Modifier.aspectRatio(orig.width.toFloat() / orig.height))
+            }
             if (vm.busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(vm.progress, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
@@ -237,17 +246,35 @@ private fun LabeledSlider(
     label: String, value: Double, range: ClosedFloatingPointRange<Float>, enabled: Boolean, decimals: Int = 2,
     onChange: (Double) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(110.dp), style = MaterialTheme.typography.bodyMedium)
-        Slider(value = value.toFloat(), onValueChange = { onChange(it.toDouble()) }, valueRange = range, enabled = enabled,
-            modifier = Modifier.weight(1f))
-        Text("%.${decimals}f".format(value), Modifier.width(44.dp), style = MaterialTheme.typography.bodySmall)
+    // tên và số trên một dòng, thanh trượt cả chiều ngang bên dưới: không bị chật trên màn hình hẹp
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text("%.${decimals}f".format(value), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary)
+        }
+        val colors = SliderDefaults.colors()
+        Slider(
+            value = value.toFloat(), onValueChange = { onChange(it.toDouble()) }, valueRange = range, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().height(32.dp), colors = colors,
+            thumb = {
+                Box(Modifier.size(20.dp).background(
+                    if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    CircleShape))
+            },
+            track = { st ->
+                SliderDefaults.Track(sliderState = st, modifier = Modifier.height(4.dp), enabled = enabled, colors = colors,
+                    drawStopIndicator = null, thumbTrackGapSize = 0.dp)
+            },
+        )
     }
 }
 
 @Composable
 private fun ActionBar(vm: EditorViewModel) {
-    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+    // chừa chỗ cho thanh điều hướng của hệ thống (app vẽ tràn viền)
+    Surface(tonalElevation = 3.dp) {
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = vm::undo, enabled = !vm.busy && vm.results.isNotEmpty()) {
             Icon(Icons.AutoMirrored.Filled.Undo, "Hoàn tác")
@@ -260,6 +287,7 @@ private fun ActionBar(vm: EditorViewModel) {
             Button(onClick = vm::run) { Text("Xử lý") }
             Button(onClick = vm::save, enabled = vm.current != null) { Text("Lưu") }
         }
+    }
     }
 }
 
