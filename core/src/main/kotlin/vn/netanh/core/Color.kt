@@ -91,8 +91,30 @@ object Color {
         Core.addWeighted(L, 1 - strength, st, strength, 0.0, L); st.release()
     }
 
+    /** (đơn vị L 0..100)²: cạnh tương phản mạnh hơn ~12 L được giữ trong lớp nền nên không có quầng. */
+    const val CLARITY_EPS = 144.0
+
+    /** Lọc dẫn hướng tự dẫn (He 2010): làm mờ vân và mảng nhỏ nhưng giữ cạnh mạnh (tóc trên nền sáng). */
+    internal fun guidedSmooth(L: Mat, radius: Int, eps: Double = CLARITY_EPS): Mat {
+        val k = Size(2.0 * radius + 1, 2.0 * radius + 1)
+        val mean = Mat(); Imgproc.boxFilter(L, mean, -1, k)
+        val sq = Mat(); Core.multiply(L, L, sq)
+        val var_ = Mat(); Imgproc.boxFilter(sq, var_, -1, k); sq.release()
+        val m2 = Mat(); Core.multiply(mean, mean, m2); Core.subtract(var_, m2, var_); m2.release()
+        val den = Mat(); Core.add(var_, Scalar(eps), den)
+        val a = Mat(); Core.divide(var_, den, a); var_.release(); den.release()
+        val b = Mat(); Core.multiply(a, mean, b); Core.subtract(mean, b, b); mean.release()
+        Imgproc.boxFilter(a, a, -1, k); Imgproc.boxFilter(b, b, -1, k)
+        val out = Mat(); Core.multiply(a, L, out); Core.add(out, b, out); a.release(); b.release()
+        return out
+    }
+
+    /**
+     * Rõ khối: tăng tương phản cục bộ quanh lớp nền. Từ PC 0.8.1 lớp nền lấy bằng lọc dẫn hướng giữ cạnh (trước là Gauss):
+     * vẫn rõ khối ở vùng chuyển nhẹ mà không loé sáng quanh viền tóc (quầng giảm từ +12 L còn +2,5 L).
+     */
     internal fun clarity(L: Mat, amount: Double, size: Int) {
-        val base = Mat(); Imgproc.GaussianBlur(L, base, Size(0.0, 0.0), max(4.0, 0.012 * size))
+        val base = guidedSmooth(L, max(4, (0.012 * size * 1.5).toInt()))
         val t = Mat(); Core.multiply(L, Scalar(1 / 50.0), t); Core.subtract(t, Scalar(1.0), t)
         Core.multiply(t, t, t) // |L/50 − 1|²
         val mid = Mat(); Core.multiply(t, Scalar(-1.0), mid); Core.add(mid, Scalar(1.0), mid); t.release()

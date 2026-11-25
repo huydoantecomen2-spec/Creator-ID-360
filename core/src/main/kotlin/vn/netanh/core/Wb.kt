@@ -22,7 +22,7 @@ import kotlin.math.sqrt
  * 1. Ước lượng màu nguồn sáng ở không gian tuyến tính (gamma 2,2): trung bình hình học của "shades of gray" và
  *    "gray edge" (chuẩn Minkowski p = 6), bỏ điểm cháy sáng, điểm quá tối và vùng mặt (da vốn ấm).
  * 2. Gỡ một phần ám màu: hệ số kênh (trung tính / ước lượng)^wb, giới hạn 0,7–1,45, giữ độ sáng; áp bằng bảng tra.
- * 3. Sửa tông da trong vùng mặt: góc màu (Lab) ngoài dải 44–60° kéo về mép dải, da quá đậm màu (chroma > 28) giảm bớt.
+ * 3. Sửa tông da trong vùng mặt: da đỏ hẳn (góc màu dưới 36°) hoặc quá vàng (trên 60°) kéo về dải, da quá đậm màu (chroma > 28) giảm bớt.
  * 4. Chỉnh độ bão hoà theo hãng.
  */
 object Wb {
@@ -31,6 +31,15 @@ object Wb {
     const val SKIN_HUE_LO = 44.0
     const val SKIN_HUE_HI = 60.0
     const val SKIN_CHROMA = 28.0
+    /** Da hồng hào (góc màu 36–44°) là sắc da đẹp người dùng muốn giữ: chỉ kéo da đỏ hẳn (dưới mức này) về dải. */
+    const val SKIN_RED_LO = 36.0
+    /**
+     * Da là mốc thứ hai cho cân bằng trắng (PC 0.8.1): ước lượng nguồn sáng hay bị kéo lệch khi nền là mảng màu rực lớn
+     * (phông xanh, áo đỏ cam). Cân bằng trắng chỉ được kéo góc màu da về phía [SKIN_CENTER] (vượt qua tối đa
+     * [SKIN_CROSS] độ), không được đẩy ra xa; nếu mức đặt làm da đi sai hướng thì giảm mức.
+     */
+    const val SKIN_CENTER = 45.0
+    const val SKIN_CROSS = 2.0
 
     /**
      * Màu nguồn sáng (B, G, R tuyến tính, tổng = 3); (1, 1, 1) = không ám. [exclude] (CV_32F 0..1, cỡ ảnh): vùng không dùng
@@ -169,7 +178,7 @@ object Wb {
         val ma = median(sa, m); val mb = median(sb, m)
         val hue = Math.toDegrees(atan2(mb, ma))
         val chroma = hypot(ma, mb)
-        val dHue = (hue.coerceIn(SKIN_HUE_LO, SKIN_HUE_HI) - hue).coerceIn(-20.0, 20.0)
+        val dHue = (hue.coerceIn(SKIN_RED_LO, SKIN_HUE_HI) - hue).coerceIn(-20.0, 20.0)
         if (abs(dHue) < 1 && chroma <= SKIN_CHROMA) return done()
         // xoay góc màu: mạnh ở giữa vùng da, mềm ở viền
         val rot = Mat(); Core.multiply(skin, Scalar(Math.toRadians(dHue * strength)), rot)
@@ -198,6 +207,62 @@ object Wb {
         return out to note
     }
 
+    /** Mặt nạ da trong vùng mặt (CV_32F 0..1), null nếu dưới 200 điểm da chắc chắn (> 0,5). */
+    internal fun skinWeights(img: Mat, boxes: List<DoubleArray>): Mat? {
+        val region = faceRegionMask(img.rows(), img.cols(), boxes)
+        val skin = Color.skinMask(img); Core.multiply(skin, region, skin); region.release()
+        val m8 = Mat(); Imgproc.threshold(skin, m8, 0.5, 1.0, Imgproc.THRESH_BINARY)
+        val n = Core.countNonZero(m8); m8.release()
+        if (n < 200) { skin.release(); return null }
+        return skin
+    }
+
+    /** (góc màu, chroma) trung vị của da tại các điểm [sel] (CV_8U, khác 0 = da); null nếu không có điểm nào. */
+    internal fun skinHue(img: Mat, sel: Mat): Pair<Double, Double>? {
+        val n = img.rows() * img.cols()
+        val s = ByteArray(n); sel.get(0, 0, s)
+        val f = Mat(); img.convertTo(f, CvType.CV_32FC3, 1.0 / 255.0)
+        val lab = Mat(); Imgproc.cvtColor(f, lab, Imgproc.COLOR_BGR2Lab); f.release()
+        val px = FloatArray(n * 3); lab.get(0, 0, px); lab.release()
+        val sa = FloatArray(n); val sb = FloatArray(n)
+        var m = 0
+        for (i in 0 until n) if (s[i].toInt() != 0) { sa[m] = px[3 * i + 1]; sb[m] = px[3 * i + 2]; m++ }
+        if (m == 0) return null
+        val ma = median(sa, m); val mb = median(sb, m)
+        return Math.toDegrees(atan2(mb, ma)) to hypot(ma, mb)
+    }
+
+    /** Mức cân bằng trắng dùng được mà không đẩy góc màu da ra xa [SKIN_CENTER] (chia đôi 6 lần như bản PC). */
+    internal fun protectSkin(img: Mat, faces: List<DoubleArray>, est: DoubleArray, wb: Double): Double {
+        if (faces.isEmpty()) return wb
+        val w = skinWeights(img, faces) ?: return wb
+        val sel = Mat(); Imgproc.threshold(w, sel, 0.5, 255.0, Imgproc.THRESH_BINARY); w.release()
+        val sel8 = Mat(); sel.convertTo(sel8, CvType.CV_8U); sel.release()
+        try {
+            val h0 = skinHue(img, sel8)
+            if (h0 == null || h0.second < 6) return wb // da gần như không màu (ảnh đen trắng, quá tối): không làm mốc
+            val lo = min(h0.first, SKIN_CENTER - SKIN_CROSS); val hi = max(h0.first, SKIN_CENTER + SKIN_CROSS)
+            val big = max(img.rows(), img.cols()) > 1200
+            val smallImg = if (big) Mat().also { Imgproc.resize(img, it, Size(0.0, 0.0), 0.5, 0.5, Imgproc.INTER_AREA) } else img
+            val smallSel = if (big) Mat().also { Imgproc.resize(sel8, it, smallImg.size(), 0.0, 0.0, Imgproc.INTER_NEAREST) } else sel8
+            fun ok(k: Double): Boolean {
+                val g = applyGains(smallImg, gainsFor(est, k))
+                val h1 = skinHue(g, smallSel); g.release()
+                return h1 == null || (h1.first >= lo - 0.5 && h1.first <= hi + 0.5)
+            }
+            try {
+                if (ok(wb)) return wb
+                var a = 0.0; var b = wb
+                repeat(6) { val mid = (a + b) / 2; if (ok(mid)) a = mid else b = mid }
+                return a
+            } finally {
+                if (big) { smallImg.release(); smallSel.release() }
+            }
+        } finally {
+            sel8.release()
+        }
+    }
+
     fun saturation(img: Mat, delta: Double): Mat {
         if (abs(delta) < 1e-3) return img
         val f = Mat(); img.convertTo(f, CvType.CV_32FC3, 1.0 / 255.0)
@@ -223,8 +288,15 @@ object Wb {
             ex?.release()
             val deg = castDegrees(est)
             if (deg >= minCast) {
-                swap(applyGains(out, gainsFor(est, wb)))
-                notes += "Ảnh ám ${castName(est)} (~${deg.roundToInt()}°): đã cân bằng trắng ${(wb * 100).roundToInt()} %"
+                val used = protectSkin(img, faces, est, wb)
+                if (used >= 0.15) {
+                    swap(applyGains(out, gainsFor(est, used)))
+                    notes += "Ảnh ám ${castName(est)} (~${deg.roundToInt()}°): đã cân bằng trắng ${(used * 100).roundToInt()} %" +
+                        if (used < wb - 0.01) " (giảm để giữ màu da gốc)" else ""
+                } else {
+                    notes += "Ước lượng ám ${castName(est)} (~${deg.roundToInt()}°) nhưng da trong ảnh vẫn tự nhiên: " +
+                        "không cân bằng trắng (nền nhiều màu rực làm lệch ước lượng)"
+                }
             }
         }
         if (skin > 1e-3 && faces.isNotEmpty()) {

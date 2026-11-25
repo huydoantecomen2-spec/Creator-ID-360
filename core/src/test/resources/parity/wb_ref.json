@@ -17,13 +17,12 @@
   0.8535693883895874
  ],
  "notes": [
-  "Ảnh ám đỏ (~9°): đã cân bằng trắng 70 %",
-  "Sửa tông da: da đỏ (góc màu 41°, da tự nhiên 44–60°)"
+  "Ảnh ám đỏ (~9°): đã cân bằng trắng 70 %"
  ],
  "notes_noface": [
   "Ảnh ám đỏ (~13°): đã cân bằng trắng 60 %"
  ],
- "skin_note": "da đỏ (góc màu 36°, da tự nhiên 44–60°)",
+ "skin_note": "",
  "highlight_faces": 253.0,
  "highlight_dark": 68.0,
  "cast_warm": 12.858956276896857

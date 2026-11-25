@@ -121,7 +121,7 @@ class ExposureTest {
         // bật Retinex + khử mờ AI: phần giữ mặt phải lấy từ ảnh đã làm sáng, không thì mặt tối hơn cả ảnh
         val img = input("dark")
         val blur = Mat(); Imgproc.GaussianBlur(img, blur, org.opencv.core.Size(0.0, 0.0), 2.0)
-        val s = Settings(mode = Mode.UPSCALE, upscale = 1, phone = "off", lowLight = true, deblur = 2.0)
+        val s = Settings(mode = Mode.UPSCALE, upscale = 1, phone = "off", lowLight = true, deblur = 2.0, subject = "off")
         val (out, rep) = Enhancer(superRes = sr, faceDetector = det).process(blur, s)
         assertTrue(rep.notes.toString(), rep.notes.any { "Giữ nét mặt" in it })
         val lit = Classic.retinexL(blur)

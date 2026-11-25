@@ -22,7 +22,12 @@ import vn.netanh.app.data.RemotePrefs
 import vn.netanh.app.io.ImageError
 import vn.netanh.app.io.ImageIo
 import vn.netanh.app.io.OutFormat
+import vn.netanh.core.AgeGender
 import vn.netanh.core.Analysis
+import vn.netanh.core.FaceStyles
+import vn.netanh.core.PresetError
+import vn.netanh.core.PresetLibrary
+import vn.netanh.core.PresetSet
 import vn.netanh.core.CancelToken
 import vn.netanh.core.CancelledException
 import vn.netanh.core.Enhancer
@@ -59,6 +64,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 enhancer.superResStrong = open("realesr_compact_dn100.onnx")
                 enhancer.faceDetector = FaceDetector(app.assets.open("models/retinaface_mnet025.onnx").use { it.readBytes() },
                     sessionOptions())
+                // đoán tuổi, giới tính (Cydral, CC0) cho preset theo đối tượng: lỗi thì vẫn chạy, mọi mặt dùng "Người lớn"
+                enhancer.ageGender = runCatching {
+                    AgeGender(app.assets.open("models/age_cydral.onnx").use { it.readBytes() },
+                        app.assets.open("models/gender_cydral.onnx").use { it.readBytes() }, sessionOptions())
+                }.getOrNull()
                 withContext(Dispatchers.Main) { aiReady = true }
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) { message = "Không nạp được model AI, chỉ dùng chế độ cổ điển (${e.message})" }
@@ -128,7 +138,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 autoSettings = rec.settings
                 reasons = listOf("Gợi ý: ${rec.preset.label} / ${rec.settings.mode.label}") + rec.reasons + an.warnings
                 preset = Preset.AUTO
-                settings = rec.settings
+                settings = rec.settings.copy(subject = settings.subject, bgColor = settings.bgColor, keepLips = settings.keepLips)
                 results = emptyList()
             } catch (e: ImageError) {
                 message = e.message
@@ -150,8 +160,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             Preset.CUSTOM -> settings
             else -> p.applyTo(Settings(upscale = settings.upscale))
         }
-        settings = base.copy(phone = settings.phone, wb = settings.wb, skinTone = settings.skinTone)
+        settings = keepChoices(base, p)
     }
+
+    /** Máy chụp, sửa màu, đối tượng, đổi nền, giữ môi là lựa chọn riêng của người dùng: giữ khi đổi preset. */
+    private fun keepChoices(base: Settings, p: Preset): Settings = base.copy(
+        phone = settings.phone, wb = if (p == Preset.RESTORE) 0.0 else settings.wb, skinTone = settings.skinTone,
+        subject = settings.subject, bgColor = settings.bgColor, keepLips = settings.keepLips,
+    )
 
     /** Chọn máy chụp ("auto" = theo EXIF): đặt lại cân bằng trắng và sửa da về mức của hãng. */
     fun choosePhone(choice: String) {
@@ -174,7 +190,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun run() {
         val src = originalMat ?: return
         if (busy) return
-        val s = settings
+        val s = settings.copy(faceStyles = activeSet.styles)
         val p = preset
         token = CancelToken()
         val t = token
@@ -224,8 +240,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val bytes = ImageIo.uploadBytes(ctx, uri, orig)
         val level = remoteLevel
         val c = RemoteClient(remotePrefs.address, remotePrefs.token)
+        val extra = RemoteClient.extraParams(s, FaceStyles.stylesJson(activeSet))
+        // máy tính bản cũ (trước PC 0.10.1) bỏ qua khôi phục ảnh cũ, đổi nền, preset đối tượng: báo cho người dùng
+        val old = runCatching { c.info() }.getOrNull()?.let { i -> i.features.isEmpty() } ?: false
+        val missing = if (old) listOfNotNull(
+            "khôi phục ảnh cũ".takeIf { s.restoring }, "đổi nền".takeIf { s.bgColor != null },
+            "preset đối tượng".takeIf { s.subject != "off" }) else emptyList()
         val res = c.enhance(bytes, level = level, phone = s.phone, upscale = s.upscale, maxSide = ImageIo.MAX_REMOTE_SIDE,
-            cancel = t) { msg -> viewModelScope.launch { progress = msg } }
+            extra = extra, cancel = t) { msg -> viewModelScope.launch { progress = msg } }
         val bmp = BitmapFactory.decodeByteArray(res.jpeg, 0, res.jpeg.size)
             ?: throw RemoteClient.RemoteError(RemoteClient.Kind.SERVER, "ảnh máy chủ trả về bị hỏng")
         val mode = when (res.mode) {
@@ -234,8 +256,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         val lv = res.report["level"]?.toString()?.removeSuffix(".0") ?: level
         val note = "Máy tính ${res.server.ifEmpty { remotePrefs.serverName }} (${res.device}), mức $lv"
+        val warn = if (missing.isEmpty()) emptyList() else listOf("Máy tính đang chạy Nét Ảnh bản cũ nên chưa làm " +
+            missing.joinToString(", ") + ": hãy cập nhật bản PC 0.10.1 trở lên")
         val rep = Report(mode, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, (res.seconds * 1000).toLong(),
-            listOf(note) + res.notes)
+            listOf(note) + warn + res.notes)
         withContext(Dispatchers.Main) { remoteStatus = "Đã kết nối ${remotePrefs.serverName}" }
         Result(bmp, rep, s, p)
     }
@@ -321,6 +345,80 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun unpair() { remotePrefs.unpair(); syncRemote(); remoteStatus = "Đã bỏ ghép nối" }
 
+    // ----- preset theo đối tượng: thư viện bộ preset (file .netanh.json dùng chung với bản PC)
+
+    private val library = PresetLibrary(File(app.filesDir, "presets"))
+    var presetSets by mutableStateOf(library.sets()); private set
+    var activeSet by mutableStateOf(library.active()); private set
+
+    private fun reloadSets() { presetSets = library.sets(); activeSet = library.active() }
+
+    fun chooseSubject(key: String) { settings = settings.copy(subject = key) }
+
+    fun chooseSet(id: String) { library.setActive(id); reloadSets() }
+
+    /** Nạp file .netanh.json (từ bản PC hoặc người khác gửi). */
+    fun importSets(uri: Uri) {
+        viewModelScope.launch {
+            message = withContext(Dispatchers.IO) {
+                try {
+                    val ctx = getApplication<Application>()
+                    val size = ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    if (size > FaceStyles.MAX_FILE_BYTES) throw PresetError("file quá lớn để là file preset")
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw PresetError("không đọc được file")
+                    val (sets, warn) = library.import(bytes)
+                    if (sets.size == 1) library.setActive(sets[0].id)
+                    "Đã nạp ${sets.size} bộ preset: ${sets.joinToString { it.name }}" +
+                        if (warn.isEmpty()) "" else " (lưu ý: ${warn.take(3).joinToString("; ")}${if (warn.size > 3) "…" else ""})"
+                } catch (e: PresetError) {
+                    "Không nạp được: ${e.message}"
+                } catch (e: Exception) {
+                    "Không nạp được file: ${e.message}"
+                }
+            }
+            reloadSets()
+        }
+    }
+
+    /** Xuất bộ [id] ra file người dùng chọn chỗ lưu (để gửi qua Zalo, email, hoặc nạp vào bản PC). */
+    fun exportSet(id: String, uri: Uri) {
+        viewModelScope.launch {
+            message = withContext(Dispatchers.IO) {
+                try {
+                    val text = library.export(listOf(id))
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
+                        ?: throw PresetError("không ghi được file")
+                    "Đã xuất bộ preset ra file"
+                } catch (e: Exception) {
+                    "Không xuất được: ${e.message}"
+                }
+            }
+        }
+    }
+
+    fun exportName(id: String): String = FaceStyles.safeFilename(presetSets.firstOrNull { it.id == id }?.name ?: "bo-preset")
+
+    /** Tạo bản sao (bộ mặc định không sửa được) rồi dùng luôn bộ mới. */
+    fun duplicateSet(id: String): PresetSet {
+        val src = library.get(id)
+        val copy = library.save(src.copyAs("${src.name} (bản sao)"))
+        library.setActive(copy.id); reloadSets()
+        return copy
+    }
+
+    fun saveSet(s: PresetSet) {
+        try { library.save(s.copy(name = s.name.trim().ifEmpty { "Bộ không tên" }.take(FaceStyles.MAX_NAME))); reloadSets() }
+        catch (e: PresetError) { message = e.message }
+    }
+
+    fun deleteSet(id: String) {
+        try { library.delete(id); reloadSets() } catch (e: PresetError) { message = e.message }
+    }
+
+    // ----- đổi nền, khôi phục ảnh cũ
+
+    fun setBackground(bgr: List<Int>?) { settings = settings.copy(bgColor = bgr) }
+
     fun cancel() { token.cancel(); progress = "Đang huỷ…" }
 
     fun undo() { if (results.isNotEmpty()) results = results.dropLast(1) }
@@ -379,6 +477,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         originalMat = null
         val release = {
             enhancer.superRes?.close(); enhancer.superResStrong?.close(); enhancer.faceDetector?.close()
+            enhancer.ageGender?.close()
             mat?.release()
             Unit
         }

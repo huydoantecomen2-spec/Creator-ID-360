@@ -1,4 +1,19 @@
-# Nét Ảnh Android: bản 0.7 (trên máy + máy chủ tuỳ chọn)
+# Nét Ảnh Android: bản 0.8 (trên máy + máy chủ tuỳ chọn)
+
+## Mới trong 0.8 (đưa từ bản PC 0.8.1–0.10 sang)
+
+| Tính năng | Trên điện thoại | Khi bật Chất lượng cao nhất (máy tính PC 0.10.1+) |
+| --- | --- | --- |
+| Preset theo đối tượng (trẻ em, nam, nữ, người lớn tuổi, người lớn) | đoán tuổi, giới tính từng mặt (model Cydral, CC0, 11 MB trong APK), chỉnh mịn da, bóng da, sáng da, hồng hào; giữ nét thật, ngũ quan khi phóng AI. Chọn tay hoặc Tắt được | gửi kèm đối tượng và kiểu mặt của bộ đang dùng |
+| Bộ preset, file chia sẻ `.netanh.json` | tạo bản sao, sửa, xoá, nạp file, xuất file; cùng định dạng với bản PC (đọc file PC, PC đọc file điện thoại) | như trên |
+| Đổi màu nền đồng màu | giống hệt bản PC (ảnh thẻ, phông trơn), 5 màu sẵn hoặc mã #RRGGBB | máy tính đổi nền |
+| Khôi phục ảnh cũ (preset mới) | xoay thẳng theo hướng mặt, vá đốm bụi, vết ố (OpenCV), phục hồi màu phai | xoay, vá cả vết xước, nếp gãy (U-Net + LaMa), màu phai |
+| Sửa lỗi PC 0.8.1 | cân bằng trắng lấy da làm mốc (phông xanh, áo cam không làm da vàng nhợt), giữ da hồng hào (chỉ sửa da dưới 36°), rõ khối bằng lọc dẫn hướng (hết quầng sáng quanh tóc), giữ dáng, màu môi gốc ở Chân dung AI | — |
+
+Test lõi: 73 test (`./gradlew -PcoreOnly :core:test`), ảnh mẫu do `tools/make_android_fixtures.py`, `make_wb_fixtures.py`,
+`make_tone_fixtures.py` bản PC tạo: cân bằng trắng, tông, kiểu mặt, đổi nền khớp bản PC trên 100 dB (gần như từng điểm ảnh),
+màu phai 63 dB, đốm bụi IoU 0,997, xác suất giới tính lệch dưới 0,001 so với OpenCV DNN của bản PC.
+
 
 App chạy trên điện thoại như các bản trước. Thêm tuỳ chọn **Chất lượng cao nhất**: gửi ảnh tới máy tính của bạn đang
 chạy Nét Ảnh (chế độ máy chủ, GPU, model nặng nhất). Tắt tuỳ chọn đó thì ảnh không gửi đi đâu. Ảnh gốc không bao giờ bị ghi đè: mỗi lần lưu là một file mới trong `Pictures/NetAnh`.
@@ -75,6 +90,7 @@ app/    Android: Compose UI (EditorScreen, CompareView, HistoryScreen), EditorVi
 | ONNX Runtime 1.31 (Android) | chạy model AI | MIT |
 | Real-ESRGAN compact (realesr-general-x4v3, wdn) | Phóng to AI, Ảnh cũ | BSD-3-Clause |
 | RetinaFace MobileNet-0.25 (facexlib) | dò mặt | MIT |
+| Cydral age/gender (dlib-models), bản ONNX của age-and-gender (mowshon) | đoán tuổi, giới tính cho preset đối tượng | CC0-1.0 / MIT |
 | Jetpack Compose, Material 3, Activity, Lifecycle, Room, ExifInterface | giao diện, lưu lịch sử, đọc EXIF | Apache-2.0 |
 | Kotlin, kotlinx.coroutines | ngôn ngữ, chạy nền | Apache-2.0 |
 | openpnp OpenCV 4.9 (chỉ để test core trên máy tính) | test | BSD-3 / Apache-2.0 |

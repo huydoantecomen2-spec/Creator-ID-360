@@ -50,7 +50,27 @@ data class Settings(
     val wb: Double = -1.0,
     /** Mức sửa da đỏ/vàng 0..1; −1 = theo bộ của hãng. */
     val skinTone: Double = -1.0,
+    /**
+     * Preset theo đối tượng ([FaceStyles]): "auto" = đoán tuổi, giới tính từng mặt; "child" | "man" | "woman" | "elder" |
+     * "adult" = ép một nhóm cho mọi mặt; "off" = tắt. [faceStyles]: kiểu mặt của bộ preset đang dùng (null = bộ mặc định).
+     */
+    val subject: String = "auto",
+    val faceStyles: Map<String, FaceStyle>? = null,
+    /** Phần AI riêng cho mắt, lông mày khi giữ nét mặt; null = như phần AI của da. */
+    val detailAi: Double? = null,
+    /** Giữ dáng, màu môi gốc khi Chân dung AI (AI chỉ thêm vân rất mịn), như keep_lips bản PC. */
+    val keepLips: Boolean = true,
+    /** Đổi màu nền đồng màu ([Backdrop]): null = giữ nền; [B, G, R] = màu mới. */
+    val bgColor: List<Int>? = null,
+    /**
+     * Khôi phục ảnh cũ ([Restore], chạy trước mọi bước khác; 0 = tắt): [repair] vá bụi, vết ố; [fade] phục hồi màu phai;
+     * [autoRotate] xoay thẳng ảnh nằm ngang/ngược theo hướng mặt.
+     */
+    val repair: Double = 0.0,
+    val fade: Double = 0.0,
+    val autoRotate: Boolean = false,
 ) {
+    val restoring: Boolean get() = repair > 0 || fade > 0 || autoRotate
     val unsharpAmount: Double get() = 1.5 * sharpness
     val nlmH: Double? get() = if (denoise < 0) null else 1.2 * denoise
     val claheClip: Double get() = 3.0 * contrast
@@ -67,6 +87,12 @@ enum class Preset(val label: String, private val apply: (Settings) -> Settings) 
      */
     MAX("Rõ nét tối đa", { it.copy(mode = Mode.PORTRAIT, upscale = 0, sharpness = 0.8, fidelity = 0.3, faceAi = 0.5,
         color = 0.6, gloss = 0.5) }),
+    /**
+     * Ảnh in cũ chụp lại bằng điện thoại: xoay thẳng, vá bụi/vết ố, phục hồi màu phai, rồi làm nét kiểu chân dung, như
+     * preset "restore" bản PC. Vết xước, nếp gãy chỉ vá được khi gửi lên máy tính (Chất lượng cao nhất).
+     */
+    RESTORE("Khôi phục ảnh cũ", { it.copy(mode = Mode.PORTRAIT, upscale = 0, repair = 1.0, fade = 1.0, autoRotate = true,
+        sharpness = 0.7, fidelity = 0.4, faceAi = 0.6, color = 0.4, gloss = 0.2, wb = 0.0, tone = 0.5) }),
     OLD_PHOTO("Ảnh cũ", { it.copy(mode = Mode.OLD, contrast = 0.67, fidelity = 0.7) }),
     LOW_LIGHT("Ảnh tối", { it.copy(lowLight = true, brightness = 0.2, contrast = 0.0, sharpness = 0.4) }),
     CUSTOM("Tuỳ chỉnh", { it });

@@ -31,6 +31,8 @@ class RemoteClient(
     data class ServerInfo(
         val name: String, val device: String, val gpu: Boolean, val version: String, val api: Int,
         val busy: Boolean = false, val queue: Int = 0, val address: String = "",
+        /** Tham số thêm máy chủ hiểu (PC 0.10.1): restore, bg, subject, styles. Bản cũ hơn: rỗng. */
+        val features: Set<String> = emptySet(),
     ) {
         val label: String get() = "$name · $device"
     }
@@ -117,6 +119,7 @@ class RemoteClient(
             name = m["name"] as? String ?: "?", device = m["device"] as? String ?: "?", gpu = m["gpu"] == true,
             version = m["version"] as? String ?: "?", api = (m["api"] as? Number)?.toInt() ?: 0,
             busy = m["busy"] == true, queue = (m["queue"] as? Number)?.toInt() ?: 0, address = address,
+            features = (m["features"] as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: emptySet(),
         )
     }
 
@@ -155,12 +158,15 @@ class RemoteClient(
      */
     fun enhance(
         image: ByteArray, level: String = "6", phone: String = "auto", upscale: Int = 0, maxSide: Int = 4096,
+        /** Tham số thêm (khôi phục ảnh cũ, đổi nền, preset đối tượng): xem [extraParams]. Máy chủ cũ bỏ qua. */
+        extra: Map<String, String> = emptyMap(),
         cancel: CancelToken? = null, timeoutMs: Long = 20 * 60_000L, pollMs: Long = 800, retryMs: Long = 30_000,
         onProgress: (String) -> Unit = {},
     ): Result {
         fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
         onProgress("Đang gửi ảnh lên máy chủ (${image.size / 1024} KB)…")
-        val q = "level=${enc(level)}&phone=${enc(phone)}&upscale=$upscale&max_side=$maxSide&quality=94"
+        val q = "level=${enc(level)}&phone=${enc(phone)}&upscale=$upscale&max_side=$maxSide&quality=94" +
+            extra.entries.joinToString("") { "&${enc(it.key)}=${enc(it.value)}" }
         val r = call("POST", "/api/v1/jobs?$q", image, "application/octet-stream", readTimeout = 120_000)
         if (r.code != 202) fail(r)
         val id = r.json()["id"] as? String ?: throw RemoteError(Kind.SERVER, "Máy chủ không trả mã việc")
@@ -204,6 +210,19 @@ class RemoteClient(
     }
 
     companion object {
+        /**
+         * Tham số thêm cho POST /api/v1/jobs từ thông số trên điện thoại: restore=1 (khôi phục ảnh cũ bản đầy đủ: vá xước,
+         * nếp gãy bằng LaMa), bg=RRGGBB, subject, styles (kiểu mặt của bộ preset đang dùng, JSON).
+         */
+        fun extraParams(s: vn.netanh.core.Settings, stylesJson: String?): Map<String, String> {
+            val m = LinkedHashMap<String, String>()
+            if (s.restoring) m["restore"] = "1"
+            s.bgColor?.let { m["bg"] = vn.netanh.core.Backdrop.toHex(it.toIntArray()) }
+            m["subject"] = s.subject
+            if (stylesJson != null && s.subject != "off") m["styles"] = stylesJson
+            return m
+        }
+
         const val API = 1
         const val PORT = 8765
         const val DISCOVERY_PORT = 8766

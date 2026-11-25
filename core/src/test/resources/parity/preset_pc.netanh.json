@@ -1,0 +1,56 @@
+{
+  "format": "net-anh-preset-set",
+  "version": 1,
+  "app": "Nét Ảnh PC",
+  "sets": [
+    {
+      "id": "78165728f6a7",
+      "name": "Bộ của PC",
+      "author": "Nét Ảnh",
+      "note": "Bộ preset có sẵn, đo trên ảnh mặt theo nhóm tuổi và giới tính.",
+      "created": "2026-11-25",
+      "styles": {
+        "child": {
+          "keep": 0.3,
+          "detail": 0.0,
+          "smooth": 0.35,
+          "glow": 0.1,
+          "bright": 0.2,
+          "warm": 0.2
+        },
+        "man": {
+          "keep": 0.0,
+          "detail": 0.2,
+          "smooth": 0.1,
+          "glow": 0.0,
+          "bright": 0.1,
+          "warm": 0.0
+        },
+        "woman": {
+          "keep": 0.0,
+          "detail": 0.3,
+          "smooth": 0.45,
+          "glow": 0.3,
+          "bright": 0.25,
+          "warm": 0.2
+        },
+        "elder": {
+          "keep": 0.35,
+          "detail": 0.3,
+          "smooth": 0.0,
+          "glow": 0.0,
+          "bright": 0.15,
+          "warm": 0.1
+        },
+        "adult": {
+          "keep": 0.0,
+          "detail": 0.2,
+          "smooth": 0.25,
+          "glow": 0.1,
+          "bright": 0.15,
+          "warm": 0.1
+        }
+      }
+    }
+  ]
+}

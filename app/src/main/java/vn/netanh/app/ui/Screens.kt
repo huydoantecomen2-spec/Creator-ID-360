@@ -74,7 +74,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vn.netanh.app.data.HistoryEntry
 import vn.netanh.app.io.OutFormat
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.graphics.Color
+import vn.netanh.core.Backdrop
+import vn.netanh.core.FaceStyle
+import vn.netanh.core.FaceStyles
 import vn.netanh.core.Mode
+import vn.netanh.core.PresetSet
 import vn.netanh.core.Phone
 import vn.netanh.core.Preset
 import java.text.SimpleDateFormat
@@ -201,6 +209,12 @@ private fun Controls(vm: EditorViewModel) {
         }
     }
     if (vm.phoneInfo.isNotEmpty()) Text(vm.phoneInfo, style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(8.dp))
+    SubjectSection(vm, enabled)
+    Spacer(Modifier.height(8.dp))
+    BackgroundSection(vm, enabled)
+    Spacer(Modifier.height(8.dp))
+    RestoreSection(vm, enabled)
     Spacer(Modifier.height(8.dp))
     HorizontalDivider()
     LabeledSlider("Độ nét", s.sharpness, 0f..1f, enabled) { v -> vm.adjust { it.copy(sharpness = v) } }
@@ -375,8 +389,9 @@ private fun RemoteCard(vm: EditorViewModel, enabled: Boolean) {
                             label = { Text(label) })
                     }
                 }
-                Text("Máy tính tự chọn thông số theo ảnh; các thanh chỉnh bên dưới chỉ dùng khi xử lý trên điện thoại. " +
-                    "Máy tính không bật thì app tự xử lý trên điện thoại.", style = MaterialTheme.typography.bodySmall)
+                Text("Máy tính tự chọn thông số theo ảnh. Gửi kèm: máy chụp, phóng to, đối tượng và bộ preset, đổi nền, " +
+                    "khôi phục ảnh cũ (máy tính vá cả vết xước, nếp gãy bằng AI); các thanh chỉnh còn lại chỉ dùng trên " +
+                    "điện thoại. Máy tính không bật thì app tự xử lý trên điện thoại.", style = MaterialTheme.typography.bodySmall)
             }
             if (vm.remoteStatus.isNotEmpty()) Text(vm.remoteStatus, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { showSetup = true }, enabled = enabled) { Text("Cài đặt máy chủ") }
@@ -421,4 +436,181 @@ private fun RemoteSetupDialog(vm: EditorViewModel, onClose: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Đóng") } },
     )
+}
+
+
+// ---------------------------------------------------------------- preset theo đối tượng
+
+private val SUBJECT_CHOICES = listOf("auto" to "Tự động") + FaceStyles.SUBJECTS.entries.map { it.key to it.value } + ("off" to "Tắt")
+
+@Composable
+private fun SubjectSection(vm: EditorViewModel, enabled: Boolean) {
+    val s = vm.settings
+    var manage by remember { mutableStateOf(false) }
+    Text("Đối tượng (preset theo tuổi, giới tính)", style = MaterialTheme.typography.titleSmall)
+    ChipRow {
+        SUBJECT_CHOICES.forEach { (k, label) ->
+            FilterChip(selected = s.subject == k, onClick = { vm.chooseSubject(k) }, enabled = enabled, label = { Text(label) })
+        }
+    }
+    Text(
+        when (s.subject) {
+            "auto" -> "Tự đoán tuổi, giới tính từng khuôn mặt rồi chỉnh theo nhóm: ảnh gia đình mỗi người một kiểu."
+            "off" -> "Không chỉnh riêng theo đối tượng."
+            else -> "Mọi khuôn mặt chỉnh theo kiểu ${FaceStyles.SUBJECTS[s.subject]}."
+        }, style = MaterialTheme.typography.bodySmall,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Bộ preset: ${vm.activeSet.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton(onClick = { manage = true }, enabled = enabled) { Text("Quản lý") }
+    }
+    if (s.mode == Mode.PORTRAIT) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Giữ dáng, màu môi gốc", Modifier.weight(1f))
+            Switch(checked = s.keepLips, enabled = enabled, onCheckedChange = { on -> vm.adjust { it.copy(keepLips = on) } })
+        }
+    }
+    if (manage) PresetManagerDialog(vm) { manage = false }
+}
+
+@Composable
+private fun PresetManagerDialog(vm: EditorViewModel, onClose: () -> Unit) {
+    var editing by remember { mutableStateOf<PresetSet?>(null) }
+    var exportId by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<PresetSet?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importSets) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val id = exportId
+        if (uri != null && id != null) vm.exportSet(id, uri)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Bộ preset theo đối tượng") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Mỗi bộ có kiểu chỉnh riêng cho trẻ em, nam, nữ, người lớn tuổi. File .netanh.json dùng chung với bản " +
+                    "máy tính: xuất ra để gửi cho người khác, nạp file người khác gửi.", style = MaterialTheme.typography.bodySmall)
+                vm.presetSets.forEach { p ->
+                    Row(Modifier.fillMaxWidth().clickable { vm.chooseSet(p.id) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = vm.activeSet.id == p.id, onClick = { vm.chooseSet(p.id) })
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val by = listOf(p.author, p.created).filter { it.isNotEmpty() }.joinToString(" · ")
+                            if (by.isNotEmpty()) Text(by, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(Modifier.padding(start = 40.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (!p.builtin) TextButton(onClick = { editing = p }) { Text("Sửa") }
+                        TextButton(onClick = { editing = vm.duplicateSet(p.id) }) { Text("Sao chép") }
+                        TextButton(onClick = { exportId = p.id; exporter.launch(vm.exportName(p.id)) }) { Text("Xuất") }
+                        if (!p.builtin) TextButton(onClick = { confirmDelete = p }) { Text("Xoá") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Xong") } },
+        dismissButton = {
+            TextButton(onClick = { importer.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }) {
+                Text("Nạp file…")
+            }
+        },
+    )
+    editing?.let { p -> PresetEditDialog(p, onSave = { vm.saveSet(it); editing = null }, onClose = { editing = null }) }
+    confirmDelete?.let { p ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Xoá bộ \"${p.name}\"?") },
+            confirmButton = { TextButton(onClick = { vm.deleteSet(p.id); confirmDelete = null }) { Text("Xoá") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Thôi") } },
+        )
+    }
+}
+
+@Composable
+private fun PresetEditDialog(set: PresetSet, onSave: (PresetSet) -> Unit, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(set.name) }
+    var styles by remember { mutableStateOf(FaceStyles.SUBJECT_KEYS.associateWith { set.style(it) }) }
+    var subj by remember { mutableStateOf("woman") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Sửa bộ preset") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it.take(FaceStyles.MAX_NAME) }, label = { Text("Tên bộ") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                ChipRow {
+                    FaceStyles.SUBJECTS.forEach { (k, label) ->
+                        FilterChip(selected = subj == k, onClick = { subj = k }, label = { Text(label) })
+                    }
+                }
+                val st: FaceStyle = styles[subj] ?: FaceStyle()
+                FaceStyles.KNOBS.forEach { k ->
+                    val r = FaceStyles.RANGES[k]!!
+                    LabeledSlider(FaceStyles.KNOB_NAMES[k]!!, st.get(k), r.first.toFloat()..r.second.toFloat(), true) { v ->
+                        styles = styles + (subj to st.with(k, (v * 100).roundToInt() / 100.0))
+                    }
+                }
+                Text("Giữ nét thật, Ngũ quan chỉ có tác dụng khi phóng AI hoặc Chân dung AI. Hồng hào âm: da mát hơn, bớt đỏ.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(set.copy(name = name, styles = styles)) }) { Text("Lưu") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Huỷ") } },
+    )
+}
+
+// ---------------------------------------------------------------- đổi màu nền
+
+@Composable
+private fun BackgroundSection(vm: EditorViewModel, enabled: Boolean) {
+    val bg = vm.settings.bgColor
+    var hex by remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Đổi màu nền", style = MaterialTheme.typography.titleSmall)
+            Text("Cho ảnh thẻ, phông trơn một màu. Nền nhiều vật thể thì giữ nguyên.", style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = bg != null, enabled = enabled,
+            onCheckedChange = { on -> vm.setBackground(if (on) Backdrop.COLORS[0].second.toList() else null) })
+    }
+    if (bg != null) {
+        ChipRow {
+            Backdrop.COLORS.forEach { (label, c) ->
+                val sel = bg == c.toList()
+                Row(Modifier.border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
+                    .clickable(enabled = enabled) { vm.setBackground(c.toList()) }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(18.dp).background(Color(c[2], c[1], c[0]), CircleShape).border(1.dp, Color.Gray, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(label)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(hex, { hex = it.take(7) }, label = { Text("Mã màu khác (#RRGGBB)") }, singleLine = true,
+                modifier = Modifier.weight(1f))
+            TextButton(onClick = { Backdrop.parseHex(hex)?.let { vm.setBackground(it.toList()) } ?: run { vm.message = "Mã màu phải dạng #RRGGBB" } },
+                enabled = enabled) { Text("Dùng") }
+        }
+        Text("Đang chọn #${Backdrop.toHex(bg.toIntArray())}", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+// ---------------------------------------------------------------- khôi phục ảnh cũ
+
+@Composable
+private fun RestoreSection(vm: EditorViewModel, enabled: Boolean) {
+    val s = vm.settings
+    Text("Khôi phục ảnh cũ", style = MaterialTheme.typography.titleSmall)
+    Text("Ảnh in cũ chụp lại: vá bụi, vết ố, phục hồi màu phai, xoay thẳng. Trên điện thoại chỉ vá được đốm nhỏ; vết xước, " +
+        "nếp gãy thì bật Chất lượng cao nhất để máy tính vá bằng AI. Chọn preset \"Khôi phục ảnh cũ\" để bật cả bộ.",
+        style = MaterialTheme.typography.bodySmall)
+    LabeledSlider("Vá bụi, vết ố", s.repair, 0f..1f, enabled) { v -> vm.adjust { it.copy(repair = v) } }
+    LabeledSlider("Phục hồi màu phai", s.fade, 0f..1f, enabled) { v -> vm.adjust { it.copy(fade = v) } }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Tự xoay ảnh nằm ngang, ngược", Modifier.weight(1f))
+        Switch(checked = s.autoRotate, enabled = enabled, onCheckedChange = { on -> vm.adjust { it.copy(autoRotate = on) } })
+    }
 }
