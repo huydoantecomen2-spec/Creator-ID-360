@@ -3,7 +3,7 @@ package vn.netanh.core
 /** Chế độ xử lý (đặc tả mục 6). Mọi chế độ chạy offline; Chân dung AI chưa có trên Android. */
 enum class Mode(val label: String, val hint: String, val needsAi: Boolean) {
     QUICK("Cải thiện nhanh", "Ảnh hơi mờ, nhiễu, tối. Nhanh, không tạo chi tiết giả.", false),
-    PORTRAIT("Chân dung AI", "Làm rõ khuôn mặt bằng AI. Có ở bản sau.", true),
+    PORTRAIT("Chân dung AI", "Làm rõ khuôn mặt bằng AI ngay trên máy (vài chục giây). Muốn đẹp như bản PC: bật Chất lượng cao nhất (gửi tới máy tính).", true),
     OLD("Ảnh cũ", "Ảnh scan cũ: giảm nhiễu mạnh, tăng tương phản, phóng to. Không tô màu.", false),
     UPSCALE("Phóng to AI", "Phóng to 2× hoặc 4× bằng AI (Real-ESRGAN compact), chạy trên máy. Hợp ảnh phong cảnh, đồ vật, chữ.", true),
     MANUAL("Tự chỉnh", "Tự chỉnh từng thông số.", false),

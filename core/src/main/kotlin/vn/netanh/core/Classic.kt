@@ -9,6 +9,7 @@ import org.opencv.imgproc.Imgproc
 import org.opencv.photo.Photo
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -43,6 +44,23 @@ object Classic {
         if (clip <= 0) return img
         val clahe = Imgproc.createCLAHE(clip, Size(tile.toDouble(), tile.toDouble()))
         return mapL(img) { l -> Mat().also { clahe.apply(l, it) } }
+    }
+
+    /**
+     * Chặn quầng sáng/tối sau khi làm nét: mỗi điểm không được sáng hơn điểm sáng nhất, tối hơn điểm tối nhất quanh nó
+     * (cửa sổ [radius]) trên ảnh trước khi làm nét, cộng thêm [slack] mức xám. Hết viền trắng quanh tóc, râu lún phún
+     * không thành chấm đen, mà cạnh vẫn dốc hơn (đo trên ảnh mẫu điện thoại 0.7.2).
+     */
+    fun limitOvershoot(sharp: Mat, ref: Mat, radius: Int = 1, slack: Double = 2.0): Mat {
+        if (sharp === ref) return sharp
+        val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(2.0 * radius + 1, 2.0 * radius + 1))
+        val hi = Mat(); val lo = Mat()
+        Imgproc.dilate(ref, hi, k); Imgproc.erode(ref, lo, k)
+        if (slack > 0) { Core.add(hi, Scalar.all(slack), hi); Core.subtract(lo, Scalar.all(slack), lo) }
+        val out = Mat()
+        Core.min(sharp, hi, out); Core.max(out, lo, out)
+        hi.release(); lo.release(); k.release()
+        return out
     }
 
     /** Unsharp mask có ngưỡng: chỉ làm nét vùng có cạnh, tránh halo và tăng hạt ở vùng phẳng. */
@@ -228,6 +246,8 @@ object Classic {
         lowLight: Boolean = false,
         check: () -> Unit = {},
         say: (String) -> Unit = {},
+        /** Chặn quầng ([limitOvershoot]); tắt khi so khớp ảnh với bản PC. */
+        haloLimit: Boolean = false,
     ): Mat {
         fun step(next: Mat, prev: Mat): Mat {
             if (next !== prev && prev !== img) prev.release()
@@ -243,7 +263,15 @@ object Classic {
         x = step(resize(x, upscale), x)
         x = step(claheL(x, claheClip), x)
         val amount = sharpen * (1.0 - noise / 20.0).coerceIn(0.5, 1.0)
-        x = step(unsharp(x, amount, 0.8 * max(upscale, 1.0), 3.0), x)
+        if (haloLimit) {
+            // ảnh điện thoại đã được máy làm nét sẵn: bán kính nhỏ, bỏ qua hạt nhỏ (râu, lỗ chân lông), chặn quầng
+            val sharp = unsharp(x, amount, 0.6 * max(upscale, 1.0), 3.0 + noise)
+            val lim = limitOvershoot(sharp, x, radius = ceil(max(upscale, 1.0)).toInt())
+            if (sharp !== x) sharp.release()
+            x = step(lim, x)
+        } else {
+            x = step(unsharp(x, amount, 0.8 * max(upscale, 1.0), 3.0), x)
+        }
         return if (x === img) img.clone() else x
     }
 

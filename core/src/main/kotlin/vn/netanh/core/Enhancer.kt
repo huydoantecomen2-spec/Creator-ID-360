@@ -42,6 +42,9 @@ data class Report(
  * Bộ xử lý chạy hoàn toàn trên máy: cổ điển, và phóng to AI khi có [superRes]. Giới hạn cho điện thoại:
  * ảnh vào lớn hơn [maxInputSide] được thu nhỏ; hệ số phóng được giảm để cạnh dài kết quả không quá [maxOutputSide].
  */
+/** Cạnh dài tối đa của ảnh đưa vào mạng AI ở chế độ Chân dung AI trên điện thoại (tốc độ). */
+const val PORTRAIT_SR_SIDE = 1600
+
 class Enhancer(
     private val maxInputSide: Int = Thresholds.MAX_SIDE,
     private val maxOutputSide: Int = 4096,
@@ -52,8 +55,9 @@ class Enhancer(
     /** Dò mặt để giữ nét mặt khi khử mờ AI (chưa có GFPGAN). null = không bảo vệ mặt. */
     var faceDetector: FaceDetector? = null,
 ) {
-    /** Chế độ dùng được với các model đang có. Chân dung AI (GFPGAN) chưa có trên Android. */
-    fun available(m: Mode): Boolean = !m.needsAi || (m == Mode.UPSCALE && superRes != null)
+    /** Chế độ dùng được với các model đang có. Chân dung AI trên Android = Real-ESRGAN compact + giữ nét mặt (chưa có GFPGAN). */
+    fun available(m: Mode): Boolean = !m.needsAi || (m == Mode.UPSCALE && superRes != null) ||
+        (m == Mode.PORTRAIT && superRes != null && faceDetector != null)
 
     fun process(
         input: Mat,
@@ -97,12 +101,13 @@ class Enhancer(
         val out = try {
             when {
                 mode == Mode.UPSCALE && sr != null -> aiUpscale(img, s, scale, sr, cancel, say, notes)
+                mode == Mode.PORTRAIT && sr != null -> aiUpscale(img, s, scale, sr, cancel, say, notes, portrait = true)
                 mode == Mode.OLD && sr != null -> {
                     // như bản PC: làm sạch ảnh cũ ở kích thước gốc rồi mới phóng bằng AI
                     say("Đang làm sạch ảnh cũ…")
                     val h = s.nlmH ?: (Classic.autoDenoiseH(img) + 2)
                     val clean = Classic.quickEnhance(img, 1.0, h, max(s.claheClip, 1.5), 0.0, s.brightness, s.lowLight,
-                        cancel::check, say)
+                        cancel::check, say, haloLimit = true)
                     try { aiUpscale(clean, s.copy(lowLight = false, brightness = 0.0), scale, superResStrong ?: sr, cancel, say, notes) }
                     finally { if (clean !== img) clean.release() }
                 }
@@ -110,10 +115,10 @@ class Enhancer(
                     // ảnh cũ: khử nhiễu mạnh hơn mức ước lượng, luôn có tương phản cục bộ
                     val h = s.nlmH ?: (Classic.autoDenoiseH(img) + 2)
                     Classic.quickEnhance(img, scale, h, max(s.claheClip, 1.5), s.unsharpAmount, s.brightness,
-                        s.lowLight, cancel::check, say)
+                        s.lowLight, cancel::check, say, haloLimit = true)
                 }
                 else -> Classic.quickEnhance(img, scale, s.nlmH, s.claheClip, s.unsharpAmount, s.brightness,
-                    s.lowLight, cancel::check, say)
+                    s.lowLight, cancel::check, say, haloLimit = true)
             }
         } catch (e: Throwable) {
             if (img !== input) img.release()
@@ -177,7 +182,7 @@ class Enhancer(
 
     /** Phóng to AI như chế độ upscale bản PC: sáng/Retinex → Real-ESRGAN → làm nét nhẹ (0,4 lần mức cổ điển). */
     private fun aiUpscale(img: Mat, s: Settings, scale: Double, sr: SuperResNet, cancel: CancelToken, say: (String) -> Unit,
-                          notes: MutableList<String>): Mat {
+                          notes: MutableList<String>, portrait: Boolean = false): Mat {
         // ảnh đã chỉnh sáng, cỡ gốc: nền cho mạng phóng to và cho phần giữ mặt (giữ mặt từ ảnh chưa làm sáng thì mặt
         // tối hơn cả ảnh khi bật Retinex)
         var lit = img
@@ -188,23 +193,29 @@ class Enhancer(
         try {
             cancel.check()
             // khử mờ: ảnh mờ d lần chỉ có chi tiết của ảnh nhỏ hơn d lần → thu nhỏ trước, để mạng 4× vẽ lại chi tiết
-            val d = if (s.deblur < 0) Classic.blurFactor(lit) else max(1.0, s.deblur)
+            var d = if (s.deblur < 0) Classic.blurFactor(lit) else max(1.0, s.deblur)
+            // Chân dung AI trên điện thoại: ảnh vào mạng tối đa PORTRAIT_SR_SIDE px để chạy trong khoảng nửa phút
+            val side = max(lit.cols(), lit.rows())
+            if (portrait && side / d > PORTRAIT_SR_SIDE) d = side.toDouble() / PORTRAIT_SR_SIDE
             var pre = lit
             if (d > 1.0) {
                 pre = Classic.resize(lit, 1.0 / d, Imgproc.INTER_AREA)
-                notes += "Ảnh mờ khoảng ${"%.1f".format(d)} lần: khử mờ bằng AI"
+                if (!portrait || Classic.blurFactor(lit) > 1.0) notes += "Ảnh mờ khoảng ${"%.1f".format(d)} lần: khử mờ bằng AI"
             }
             say("Đang phóng to bằng ${sr.name}…")
             val bg = try { SuperRes.upscale(pre, sr, scale * d, check = cancel::check, say = say,
                 outSize = Size((img.cols() * scale).roundToInt().toDouble(), (img.rows() * scale).roundToInt().toDouble())) }
             finally { if (pre !== lit) pre.release() }
-            val out = Classic.unsharp(bg, 0.4 * s.unsharpAmount, 1.0)
+            val sh = Classic.unsharp(bg, 0.4 * s.unsharpAmount, 1.0)
+            val out = Classic.limitOvershoot(sh, bg)
+            if (sh !== bg && sh !== out) sh.release()
             if (out !== bg) bg.release()
-            val faces = if (d > 1.0) runCatching { faceDetector?.detect(lit) }.getOrNull().orEmpty()
+            val faces = if (d > 1.0 || portrait) runCatching { faceDetector?.detect(lit) }.getOrNull().orEmpty()
                 .filter { it.width >= Thresholds.MIN_FACE_PX } else emptyList()
             if (faces.isNotEmpty()) {
                 notes += "Giữ nét mặt của ${faces.size} khuôn mặt"
-                protectFaces(out, lit, faces, s.faceAi)
+                // chân dung: AI phần lớn hơn trên mặt (như Rõ nét tối đa), nhưng vẫn giữ nét người từ ảnh gốc
+                protectFaces(out, lit, faces, if (portrait) max(s.faceAi, 0.5) else s.faceAi)
             }
             return out
         } finally {
