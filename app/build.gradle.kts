@@ -13,8 +13,8 @@ android {
         applicationId = "vn.netanh.app"
         minSdk = 29 // Android 10: lưu ảnh qua MediaStore không cần quyền bộ nhớ
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7"
+        versionCode = 9
+        versionName = "0.7.1"
         // OpenCV có thư viện cho mọi kiến trúc (~118 MB); chỉ giữ máy thật 64/32-bit và giả lập x86_64
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
