@@ -256,7 +256,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         val lv = res.report["level"]?.toString()?.removeSuffix(".0") ?: level
         val note = "Máy tính ${res.server.ifEmpty { remotePrefs.serverName }} (${res.device}), mức $lv"
-        val warn = if (missing.isEmpty()) emptyList() else listOf("Máy tính đang chạy Nét Ảnh bản cũ nên chưa làm " +
+        val warn = if (missing.isEmpty()) emptyList() else listOf("Máy tính đang chạy Beauty HDR bản cũ nên chưa làm " +
             missing.joinToString(", ") + ": hãy cập nhật bản PC 0.10.1 trở lên")
         val rep = Report(mode, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, (res.seconds * 1000).toLong(),
             listOf(note) + warn + res.notes)
@@ -316,7 +316,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { RemoteClient.discover(2000, RemotePrefs.broadcastAddresses(getApplication<Application>())) }.getOrDefault(emptyList())
             }
             discovered = found
-            remoteStatus = if (found.isEmpty()) "Không tìm thấy. Kiểm tra máy tính đã mở \"Nét Ảnh - Máy chủ\" và cùng wifi, " +
+            remoteStatus = if (found.isEmpty()) "Không tìm thấy. Kiểm tra máy tính đã mở \"Beauty HDR - Máy chủ\" và cùng wifi, " +
                 "hoặc nhập địa chỉ hiện trên cửa sổ máy chủ." else "Tìm thấy ${found.size} máy, chọn một máy rồi nhập mã"
             remoteWorking = false
         }

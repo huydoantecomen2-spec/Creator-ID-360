@@ -1,4 +1,4 @@
-# Nét Ảnh Android: bản 0.8 (trên máy + máy chủ tuỳ chọn)
+# Beauty HDR Android: bản 0.8 (trên máy + máy chủ tuỳ chọn)
 
 ## Mới trong 0.8 (đưa từ bản PC 0.8.1–0.10 sang)
 
@@ -16,7 +16,7 @@ màu phai 63 dB, đốm bụi IoU 0,997, xác suất giới tính lệch dưới
 
 
 App chạy trên điện thoại như các bản trước. Thêm tuỳ chọn **Chất lượng cao nhất**: gửi ảnh tới máy tính của bạn đang
-chạy Nét Ảnh (chế độ máy chủ, GPU, model nặng nhất). Tắt tuỳ chọn đó thì ảnh không gửi đi đâu. Ảnh gốc không bao giờ bị ghi đè: mỗi lần lưu là một file mới trong `Pictures/NetAnh`.
+chạy Beauty HDR (chế độ máy chủ, GPU, model nặng nhất). Tắt tuỳ chọn đó thì ảnh không gửi đi đâu. Ảnh gốc không bao giờ bị ghi đè: mỗi lần lưu là một file mới trong `Pictures/NetAnh`.
 
 ## Có gì trong MVP
 
@@ -99,7 +99,7 @@ Hai file `app/src/main/assets/models/realesr_compact_*.onnx` xuất từ bản P
 
 ## Thay đổi ở 0.7: Chất lượng cao nhất qua máy chủ
 
-- Thẻ **Chất lượng cao nhất** trên màn hình chỉnh: bật thì ảnh gửi tới máy chủ Nét Ảnh trên PC (bản PC: `NetAnh.exe
+- Thẻ **Chất lượng cao nhất** trên màn hình chỉnh: bật thì ảnh gửi tới máy chủ Beauty HDR trên PC (bản PC: `NetAnh.exe
   --may-chu`), chọn mức Cao nhất (6: RestoreFormer++ cho mặt, DAT-2 cho cả ảnh), Tối đa (5) hoặc Tự động.
 - **Cài đặt máy chủ**: tìm máy tính trong wifi (UDP broadcast cổng 8766) hoặc nhập địa chỉ (IP wifi, Tailscale
   100.x.x.x, hoặc `https://…` của Cloudflare Tunnel / GPU thuê), nhập mã 6 số hiện trên máy tính để ghép nối một lần.

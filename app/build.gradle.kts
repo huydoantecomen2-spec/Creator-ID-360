@@ -13,8 +13,8 @@ android {
         applicationId = "vn.netanh.app"
         minSdk = 29 // Android 10: lưu ảnh qua MediaStore không cần quyền bộ nhớ
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.8.0"
+        versionCode = 12
+        versionName = "0.8.1"
     }
 
     // OpenCV + ONNX Runtime nặng (~255 MB nếu gộp mọi kiến trúc) → mỗi kiến trúc một APK.

@@ -107,14 +107,14 @@ class RemoteClient(
             r.code == 429 -> Kind.WRONG_CODE
             r.code == 503 -> Kind.BUSY
             r.code in setOf(400, 413, 415) -> Kind.REJECTED
-            r.code == 404 && r.errorCode().isEmpty() -> Kind.UNREACHABLE // không phải máy chủ Nét Ảnh
+            r.code == 404 && r.errorCode().isEmpty() -> Kind.UNREACHABLE // không phải máy chủ Beauty HDR
             else -> Kind.SERVER
         }
         throw RemoteError(kind, r.error())
     }
 
     private fun parseInfo(m: Map<String, Any?>, address: String = baseUrl): ServerInfo {
-        if (m["app"] != "netanh") throw RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Nét Ảnh")
+        if (m["app"] != "netanh") throw RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Beauty HDR")
         return ServerInfo(
             name = m["name"] as? String ?: "?", device = m["device"] as? String ?: "?", gpu = m["gpu"] == true,
             version = m["version"] as? String ?: "?", api = (m["api"] as? Number)?.toInt() ?: 0,
@@ -128,7 +128,7 @@ class RemoteClient(
         val r = call("GET", "/api/v1/info")
         if (r.code != 200) fail(r)
         val info = runCatching { parseInfo(MiniJson.obj(r.text)) }.getOrElse {
-            throw it as? RemoteError ?: RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Nét Ảnh")
+            throw it as? RemoteError ?: RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Beauty HDR")
         }
         if (info.api != API) throw RemoteError(Kind.SERVER, "Máy chủ dùng API ${info.api}, app cần API $API: hãy cập nhật")
         return info
@@ -245,7 +245,7 @@ class RemoteClient(
         }
 
         /**
-         * Tìm máy chủ Nét Ảnh trong cùng wifi: phát gói UDP tới [broadcast] (mặc định 255.255.255.255; trên Android
+         * Tìm máy chủ Beauty HDR trong cùng wifi: phát gói UDP tới [broadcast] (mặc định 255.255.255.255; trên Android
          * nên thêm địa chỉ broadcast của mạng wifi), gom các máy trả lời trong [timeoutMs].
          */
         fun discover(timeoutMs: Int = 1500, broadcast: List<InetAddress> = emptyList(), port: Int = DISCOVERY_PORT): List<ServerInfo> {

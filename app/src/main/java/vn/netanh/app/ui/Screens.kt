@@ -117,7 +117,7 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Nét Ảnh") },
+                title = { Text("Beauty HDR") },
                 actions = {
                     IconButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         enabled = !vm.busy) { Icon(Icons.Filled.Image, "Chọn ảnh") }
@@ -367,7 +367,7 @@ fun HistoryScreen(vm: EditorViewModel, onBack: () -> Unit) {
     }
 }
 
-/** "Chất lượng cao nhất": gửi ảnh lên máy tính (máy chủ Nét Ảnh trên PC có GPU); lỗi thì tự xử lý trên điện thoại. */
+/** "Chất lượng cao nhất": gửi ảnh lên máy tính (máy chủ Beauty HDR trên PC có GPU); lỗi thì tự xử lý trên điện thoại. */
 @Composable
 private fun RemoteCard(vm: EditorViewModel, enabled: Boolean) {
     var showSetup by remember { mutableStateOf(false) }
@@ -409,7 +409,7 @@ private fun RemoteSetupDialog(vm: EditorViewModel, onClose: () -> Unit) {
         title = { Text("Máy chủ trên máy tính") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("1. Trên máy tính mở \"Nét Ảnh - Máy chủ cho điện thoại\".\n2. Điện thoại cùng wifi: bấm Tìm máy tính, " +
+                Text("1. Trên máy tính mở \"Beauty HDR - Máy chủ cho điện thoại\".\n2. Điện thoại cùng wifi: bấm Tìm máy tính, " +
                     "hoặc nhập địa chỉ hiện trên cửa sổ đó (ở ngoài: địa chỉ Tailscale 100.x.x.x).\n3. Nhập mã 6 số rồi Ghép nối.",
                     style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
