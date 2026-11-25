@@ -1,0 +1,261 @@
+package vn.netanh.core.remote
+
+import vn.netanh.core.CancelToken
+import vn.netanh.core.CancelledException
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Máy khách của chế độ máy chủ (bản PC: net_anh/server.py, API v1 trong docs/API_MAY_CHU.md).
+ * Chỉ dùng java.net nên chạy được cả trên Android lẫn JVM (test). Gọi trên luồng nền.
+ *
+ * Địa chỉ: "192.168.1.5" (cổng mặc định 8765), "192.168.1.5:8765", "100.101.102.103" (Tailscale),
+ * hoặc đầy đủ "https://ten.trycloudflare.com" (Cloudflare Tunnel, GPU thuê): cùng một API.
+ */
+class RemoteClient(
+    address: String,
+    var token: String? = null,
+    private val connectTimeoutMs: Int = 4000,
+    private val readTimeoutMs: Int = 30_000,
+) {
+    val baseUrl: String = normalize(address)
+
+    data class ServerInfo(
+        val name: String, val device: String, val gpu: Boolean, val version: String, val api: Int,
+        val busy: Boolean = false, val queue: Int = 0, val address: String = "",
+    ) {
+        val label: String get() = "$name · $device"
+    }
+
+    enum class Kind { UNREACHABLE, UNAUTHORIZED, WRONG_CODE, REJECTED, BUSY, SERVER, TIMEOUT }
+
+    /** Lỗi khi dùng máy chủ; [fallbackLocal] = nên tự xử lý trên điện thoại thay thế. */
+    class RemoteError(val kind: Kind, message: String, cause: Throwable? = null) : Exception(message, cause) {
+        val fallbackLocal: Boolean get() = kind != Kind.WRONG_CODE
+    }
+
+    /** Ảnh JPEG kết quả và báo cáo của máy chủ (khoá như Python: mode, device, seconds, width, height, notes, level…). */
+    class Result(val jpeg: ByteArray, val report: Map<String, Any?>) {
+        val seconds: Double get() = (report["seconds"] as? Number)?.toDouble() ?: 0.0
+        val width: Int get() = (report["width"] as? Number)?.toInt() ?: 0
+        val height: Int get() = (report["height"] as? Number)?.toInt() ?: 0
+        val mode: String get() = report["mode"] as? String ?: ""
+        val device: String get() = report["device"] as? String ?: ""
+        val server: String get() = report["server"] as? String ?: ""
+        @Suppress("UNCHECKED_CAST")
+        val notes: List<String> get() = (report["notes"] as? List<Any?>)?.mapNotNull { it as? String } ?: emptyList()
+    }
+
+    private class Response(val code: Int, val body: ByteArray, val type: String) {
+        val text: String get() = body.toString(Charsets.UTF_8)
+        fun json(): Map<String, Any?> = runCatching { MiniJson.obj(text) }.getOrElse { emptyMap() }
+        fun error(): String = json()["error"] as? String ?: "Máy chủ trả lỗi $code"
+        fun errorCode(): String = json()["code"] as? String ?: ""
+    }
+
+    private fun call(method: String, path: String, body: ByteArray? = null, type: String = "application/json",
+                     readTimeout: Int = readTimeoutMs): Response {
+        val c = try {
+            URL(baseUrl + path).openConnection() as HttpURLConnection
+        } catch (e: Exception) {
+            throw RemoteError(Kind.UNREACHABLE, "Địa chỉ máy chủ không hợp lệ: $baseUrl", e)
+        }
+        try {
+            c.requestMethod = method
+            c.connectTimeout = connectTimeoutMs
+            c.readTimeout = readTimeout
+            c.useCaches = false
+            c.setRequestProperty("Accept", "application/json, image/jpeg")
+            token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", type)
+                c.setFixedLengthStreamingMode(body.size)
+                c.outputStream.use { out ->
+                    var off = 0
+                    while (off < body.size) { val n = minOf(256 * 1024, body.size - off); out.write(body, off, n); off += n }
+                }
+            }
+            val code = c.responseCode
+            val stream: InputStream? = if (code >= 400) c.errorStream else c.inputStream
+            val bytes = stream?.use { readAll(it) } ?: ByteArray(0)
+            return Response(code, bytes, c.contentType ?: "")
+        } catch (e: SocketTimeoutException) {
+            throw RemoteError(Kind.TIMEOUT, "Máy chủ không trả lời kịp ($baseUrl)", e)
+        } catch (e: IOException) {
+            throw RemoteError(Kind.UNREACHABLE, "Không kết nối được máy chủ $baseUrl (${e.javaClass.simpleName}). " +
+                "Kiểm tra máy tính đang bật cửa sổ Máy chủ và cùng wifi.", e)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun fail(r: Response): Nothing {
+        val kind = when {
+            r.code == 401 -> Kind.UNAUTHORIZED
+            r.code == 403 && r.errorCode() == "wrong_code" -> Kind.WRONG_CODE
+            r.code == 429 -> Kind.WRONG_CODE
+            r.code == 503 -> Kind.BUSY
+            r.code in setOf(400, 413, 415) -> Kind.REJECTED
+            r.code == 404 && r.errorCode().isEmpty() -> Kind.UNREACHABLE // không phải máy chủ Nét Ảnh
+            else -> Kind.SERVER
+        }
+        throw RemoteError(kind, r.error())
+    }
+
+    private fun parseInfo(m: Map<String, Any?>, address: String = baseUrl): ServerInfo {
+        if (m["app"] != "netanh") throw RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Nét Ảnh")
+        return ServerInfo(
+            name = m["name"] as? String ?: "?", device = m["device"] as? String ?: "?", gpu = m["gpu"] == true,
+            version = m["version"] as? String ?: "?", api = (m["api"] as? Number)?.toInt() ?: 0,
+            busy = m["busy"] == true, queue = (m["queue"] as? Number)?.toInt() ?: 0, address = address,
+        )
+    }
+
+    /** Thông tin máy chủ, không cần ghép nối. Dùng để kiểm tra máy chủ có đang bật không. */
+    fun info(): ServerInfo {
+        val r = call("GET", "/api/v1/info")
+        if (r.code != 200) fail(r)
+        val info = runCatching { parseInfo(MiniJson.obj(r.text)) }.getOrElse {
+            throw it as? RemoteError ?: RemoteError(Kind.UNREACHABLE, "Địa chỉ này không phải máy chủ Nét Ảnh")
+        }
+        if (info.api != API) throw RemoteError(Kind.SERVER, "Máy chủ dùng API ${info.api}, app cần API $API: hãy cập nhật")
+        return info
+    }
+
+    /** Ghép nối bằng mã 6 số hiện trên máy tính → token (lưu lại, đặt vào [token]). */
+    fun pair(code: String, deviceName: String): String {
+        val body = MiniJson.write(mapOf("code" to code.filter { it.isDigit() }, "device" to deviceName)).toByteArray()
+        val r = call("POST", "/api/v1/pair", body)
+        if (r.code != 200) fail(r)
+        val t = r.json()["token"] as? String ?: throw RemoteError(Kind.SERVER, "Máy chủ không trả token")
+        token = t
+        return t
+    }
+
+    /** Token còn hợp lệ không (ném UNAUTHORIZED nếu đã bị huỷ ghép nối). */
+    fun ping(): ServerInfo {
+        val r = call("GET", "/api/v1/ping")
+        if (r.code != 200) fail(r)
+        return parseInfo(r.json())
+    }
+
+    /**
+     * Gửi ảnh, chờ xử lý (hỏi trạng thái mỗi [pollMs]), tải kết quả. [level]: "auto" hoặc "1".."6".
+     * [phone]: khoá hãng (Phone.PROFILES) hoặc "auto" (máy chủ đọc EXIF). [maxSide]: cạnh dài tối đa của ảnh trả về.
+     * Mất mạng ngắn khi đang chờ (đổi wifi, máy tính bận) được thử lại tới [retryMs] trước khi báo lỗi.
+     */
+    fun enhance(
+        image: ByteArray, level: String = "6", phone: String = "auto", upscale: Int = 0, maxSide: Int = 4096,
+        cancel: CancelToken? = null, timeoutMs: Long = 20 * 60_000L, pollMs: Long = 800, retryMs: Long = 30_000,
+        onProgress: (String) -> Unit = {},
+    ): Result {
+        fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
+        onProgress("Đang gửi ảnh lên máy chủ (${image.size / 1024} KB)…")
+        val q = "level=${enc(level)}&phone=${enc(phone)}&upscale=$upscale&max_side=$maxSide&quality=94"
+        val r = call("POST", "/api/v1/jobs?$q", image, "application/octet-stream", readTimeout = 120_000)
+        if (r.code != 202) fail(r)
+        val id = r.json()["id"] as? String ?: throw RemoteError(Kind.SERVER, "Máy chủ không trả mã việc")
+        val start = System.currentTimeMillis()
+        var lastOk = start
+        while (true) {
+            if (cancel?.cancelled == true) {
+                runCatching { call("DELETE", "/api/v1/jobs/$id") }
+                throw CancelledException()
+            }
+            if (System.currentTimeMillis() - start > timeoutMs) {
+                runCatching { call("DELETE", "/api/v1/jobs/$id") }
+                throw RemoteError(Kind.TIMEOUT, "Máy chủ xử lý quá lâu (hơn ${timeoutMs / 60_000} phút)")
+            }
+            Thread.sleep(pollMs)
+            val st = try {
+                call("GET", "/api/v1/jobs/$id").also { lastOk = System.currentTimeMillis() }
+            } catch (e: RemoteError) {
+                if (e.kind in setOf(Kind.UNREACHABLE, Kind.TIMEOUT) && System.currentTimeMillis() - lastOk < retryMs) {
+                    onProgress("Mất kết nối máy chủ, đang thử lại…"); continue
+                }
+                throw e
+            }
+            if (st.code != 200) fail(st)
+            val m = st.json()
+            val pos = (m["position"] as? Number)?.toInt() ?: 0
+            when (m["state"]) {
+                "queued" -> onProgress(if (pos > 1) "Máy chủ đang bận: chờ ${pos - 1} ảnh phía trước" else "Đang chờ máy chủ…")
+                "running" -> onProgress("Máy chủ: " + (m["progress"] as? String ?: "đang xử lý…"))
+                "done" -> {
+                    onProgress("Đang tải ảnh kết quả…")
+                    val img = call("GET", "/api/v1/jobs/$id/result", readTimeout = 120_000)
+                    if (img.code != 200) fail(img)
+                    @Suppress("UNCHECKED_CAST")
+                    return Result(img.body, m["report"] as? Map<String, Any?> ?: emptyMap())
+                }
+                "cancelled" -> throw CancelledException()
+                "error" -> throw RemoteError(Kind.SERVER, "Máy chủ báo lỗi: ${m["error"] ?: "không rõ"}")
+            }
+        }
+    }
+
+    companion object {
+        const val API = 1
+        const val PORT = 8765
+        const val DISCOVERY_PORT = 8766
+        private val MAGIC = "NETANH_DISCOVER_V1".toByteArray()
+
+        /** "192.168.1.5" → "http://192.168.1.5:8765"; địa chỉ có http(s):// giữ nguyên (bỏ "/" cuối). */
+        fun normalize(address: String): String {
+            val a = address.trim().trimEnd('/')
+            if (a.startsWith("http://", true) || a.startsWith("https://", true)) return a
+            val hostPort = a.substringBefore('/')
+            val hasPort = hostPort.substringAfterLast(']').contains(':')
+            return "http://" + if (hasPort) hostPort else "$hostPort:$PORT"
+        }
+
+        private fun readAll(s: InputStream): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = s.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+            return out.toByteArray()
+        }
+
+        /**
+         * Tìm máy chủ Nét Ảnh trong cùng wifi: phát gói UDP tới [broadcast] (mặc định 255.255.255.255; trên Android
+         * nên thêm địa chỉ broadcast của mạng wifi), gom các máy trả lời trong [timeoutMs].
+         */
+        fun discover(timeoutMs: Int = 1500, broadcast: List<InetAddress> = emptyList(), port: Int = DISCOVERY_PORT): List<ServerInfo> {
+            val found = LinkedHashMap<String, ServerInfo>()
+            DatagramSocket().use { sock ->
+                sock.broadcast = true
+                sock.soTimeout = 300
+                val targets = (broadcast + InetAddress.getByName("255.255.255.255")).distinct()
+                val end = System.currentTimeMillis() + timeoutMs
+                var nextSend = 0L
+                val buf = ByteArray(2048)
+                while (System.currentTimeMillis() < end) {
+                    if (System.currentTimeMillis() >= nextSend) { // gửi lại vài lần: UDP có thể rơi gói trên wifi
+                        targets.forEach { t -> runCatching { sock.send(DatagramPacket(MAGIC, MAGIC.size, t, port)) } }
+                        nextSend = System.currentTimeMillis() + 500
+                    }
+                    val p = DatagramPacket(buf, buf.size)
+                    try { sock.receive(p) } catch (e: SocketTimeoutException) { continue } catch (e: IOException) { break }
+                    val m = runCatching { MiniJson.obj(String(p.data, 0, p.length, Charsets.UTF_8)) }.getOrNull() ?: continue
+                    if (m["app"] != "netanh") continue
+                    val host = p.address.hostAddress ?: continue
+                    val addr = "$host:${(m["port"] as? Number)?.toInt() ?: PORT}"
+                    found[addr] = ServerInfo(
+                        name = m["name"] as? String ?: host, device = m["device"] as? String ?: "?", gpu = m["gpu"] == true,
+                        version = m["version"] as? String ?: "?", api = (m["api"] as? Number)?.toInt() ?: 0, address = addr,
+                    )
+                }
+            }
+            return found.values.toList()
+        }
+    }
+}

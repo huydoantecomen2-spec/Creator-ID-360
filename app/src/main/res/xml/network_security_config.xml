@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Máy chủ Nét Ảnh trong mạng nhà (192.168.x.x, Tailscale 100.x.x.x) chạy HTTP thường: địa chỉ IP do người dùng nhập
+     nên không liệt kê trước được, phải cho phép HTTP. Token ghép nối chỉ gửi tới địa chỉ người dùng đã ghép.
+     Ở ngoài mạng nhà nên dùng Tailscale (mã hoá sẵn) hoặc địa chỉ https:// (Cloudflare Tunnel, GPU thuê). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

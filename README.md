@@ -1,0 +1,116 @@
+# Nét Ảnh Android: bản 0.7 (trên máy + máy chủ tuỳ chọn)
+
+App chạy trên điện thoại như các bản trước. Thêm tuỳ chọn **Chất lượng cao nhất**: gửi ảnh tới máy tính của bạn đang
+chạy Nét Ảnh (chế độ máy chủ, GPU, model nặng nhất). Tắt tuỳ chọn đó thì ảnh không gửi đi đâu. Ảnh gốc không bao giờ bị ghi đè: mỗi lần lưu là một file mới trong `Pictures/NetAnh`.
+
+## Có gì trong MVP
+
+| Phần | Bản 0.6 |
+| --- | --- |
+| Nhập ảnh | Photo Picker (không cần quyền), nhận ảnh chia sẻ từ app khác; JPG, PNG, WebP, BMP, HEIC; xoay theo EXIF; báo lỗi khi file hỏng, sai định dạng hoặc quá 80 MB |
+| Phân tích | độ mờ, mức nhiễu, sáng/tối, tương phản, độ bão hoà; gợi ý preset và chế độ (giống bản PC) |
+| Chế độ | Cải thiện nhanh, Ảnh cũ (có AI làm sạch), Phóng to AI, Tự chỉnh. Chân dung AI hiện "sắp có" |
+| Phóng to AI | Real-ESRGAN compact (4,9 MB) chạy bằng ONNX Runtime theo ô 192 px, hai mức khử nhiễu 50 % và 100 % đóng gói sẵn trong APK, không cần mạng |
+| Sửa phơi sáng | tự sửa ảnh quá tối, quá sáng, ngược sáng (thanh Tự sửa sáng), giống hệt bản PC. Giữ màu, không làm cháy vùng sáng; quá sáng thì hạ sáng theo vùng; ngược sáng thì nâng sáng người, giữ trời. Không đụng ảnh vốn tối hoặc sáng như ảnh đêm, logo nền trắng |
+| Tông tươi sáng | bước cuối (thanh Tươi sáng, mặc định 0,6), giống hệt bản PC: nâng tông giữa, làm trong vùng tối, tăng độ rực nhẹ, da trong vùng mặt sáng hồng hơn; màu rực sáng không cháy thêm; logo, ảnh đêm giữ gần như nguyên |
+| Ảnh nhỏ | Phóng to "Tự động" (mặc định): cạnh dài dưới 1000 px phóng 4×, còn lại 2×; ảnh dưới 400 px có cảnh báo |
+| Dò mặt | RetinaFace MobileNet-0.25 (1,7 MB, ONNX): khi phóng AI, vùng mặt giữ một phần ảnh gốc để giữ đúng người; ảnh mờ rất nặng có cảnh báo |
+| Preset | Tự động, Tự nhiên, Rõ nét, Chân dung, Rõ nét tối đa (kiểu Remini), Ảnh cũ, Ảnh tối, Tuỳ chỉnh |
+| Sửa màu theo hãng | đọc EXIF Make/Model để chọn bộ lọc: iPhone, Samsung, Xiaomi, Oppo/realme/OnePlus, Vivo, Huawei/Honor, Pixel, máy ảnh, Khác, hoặc Tắt; chọn tay được. Cân bằng trắng tự động gỡ ám vàng/đỏ/cam (vùng mặt không tính vào ước lượng vì da vốn ấm), sửa da đỏ/vàng trong vùng mặt, giảm bão hoà và độ nét cho máy vốn rực màu, nét mạnh. Ảnh qua Zalo/Facebook mất EXIF thì dùng bộ Khác |
+| Tăng màu, độ bóng da | giãn mức sáng, rõ khối, độ rực (da tăng ít), da mịn nhưng giữ vân da, ánh bóng nhẹ |
+| Điều chỉnh | Phóng to (Tự động, 1×, 2×, 4×), Độ nét, Khử nhiễu (tự động hoặc 0–10), Tương phản (CLAHE), Độ sáng, Tự sửa sáng, Tươi sáng, Retinex cho ảnh tối, Cường độ chung, Cân bằng trắng, Sửa màu da, Tăng màu, Độ bóng da, Đặt lại |
+| Xem trước | thanh so sánh trước/sau, chụm để zoom tới 8×, kéo để di chuyển, chạm đúp để về vừa khung |
+| Thao tác | Huỷ giữa chừng (nút Huỷ hoặc phím Back), Hoàn tác 3 bước, về Ảnh gốc |
+| Xuất ảnh | JPG chất lượng 94 (mặc định), PNG, WebP; lưu qua MediaStore |
+| Lịch sử | Room: thumbnail, ngày giờ, chế độ, preset, kích thước; mở ảnh, xoá bản ghi hoặc xoá cả file, xoá hết |
+| Giới hạn máy | ảnh vào trên 4096 px được thu nhỏ; hệ số phóng tự giảm để ảnh ra không quá 4096 px |
+
+## Thuật toán
+
+Module `core` là thuật toán của bản PC viết lại bằng Kotlin trên OpenCV. Thứ tự các bước: sửa phơi sáng, cân bằng trắng và tông da, rồi NLM khử nhiễu theo mức nhiễu đo được, Retinex và độ sáng (nếu bật), phóng Lanczos hoặc AI, CLAHE khi cần, unsharp có ngưỡng, tăng màu, cuối cùng tông tươi sáng.
+
+Module này không phụ thuộc Android nên test được trên máy tính. Có 52 test, trong đó nhiều test so trực tiếp với ảnh do bản PC (Python) tạo ra:
+
+| So với bản PC | PSNR |
+| --- | --- |
+| Cải thiện nhanh mặc định | 54.8 dB |
+| Tương phản + làm nét mạnh | 53.9 dB |
+| Ảnh tối (Retinex) | 46.9 dB |
+| Số đo phân tích (mờ, sáng, bão hoà, nhiễu) | trùng tới 0.1 |
+| Cân bằng trắng + sửa da + bão hoà (bộ Oppo) | trùng từng điểm ảnh; ước lượng nguồn sáng lệch dưới 1e-7 |
+| Tăng màu + độ bóng da | 97.2 dB |
+| Sửa ảnh quá tối | 361 dB (trùng từng điểm ảnh) |
+| Sửa ảnh quá sáng | 97 dB |
+| Sửa ảnh ngược sáng | 67 dB |
+| Tông tươi sáng | 361 dB (trùng từng điểm ảnh) |
+
+Trên 40 dB thì mắt thường không phân biệt được. Vì vậy thông số đã đo và chỉnh trên PC dùng được nguyên cho Android.
+
+```bash
+./gradlew -PcoreOnly :core:test     # chỉ cần JDK 17+, không cần Android SDK
+```
+
+## Build APK
+
+1. Cài Android Studio (bản Ladybug trở lên), mở thư mục này. Studio tự tải Android SDK 35 và Gradle.
+2. Bấm Run để chạy trên máy thật hoặc máy ảo, cần Android 10 trở lên.
+3. Hoặc build bằng dòng lệnh: `./gradlew :app:assembleDebug`. File ra là `app/build/outputs/apk/debug/app-debug.apk`.
+
+Phiên bản thư viện nằm trong `gradle/libs.versions.toml`. Nếu Studio báo phiên bản nào không có, đổi ở đó.
+
+## Cấu trúc
+
+```
+core/   Kotlin JVM + OpenCV: Settings, Preset, Classic (quick enhance), Analysis + router, Enhancer (giới hạn, huỷ, cường độ),
+        Exposure (sửa phơi sáng), Wb (cân bằng trắng, tông da), Phone (bộ lọc theo hãng), Color (tăng màu, độ bóng),
+        SuperRes, FaceDetector
+app/    Android: Compose UI (EditorScreen, CompareView, HistoryScreen), EditorViewModel, ImageIo (EXIF, MediaStore), Room
+```
+
+## Thư viện và giấy phép
+
+| Thư viện | Dùng cho | Giấy phép |
+| --- | --- | --- |
+| OpenCV 4.12 (Android) | toàn bộ xử lý ảnh | Apache-2.0 |
+| ONNX Runtime 1.31 (Android) | chạy model AI | MIT |
+| Real-ESRGAN compact (realesr-general-x4v3, wdn) | Phóng to AI, Ảnh cũ | BSD-3-Clause |
+| RetinaFace MobileNet-0.25 (facexlib) | dò mặt | MIT |
+| Jetpack Compose, Material 3, Activity, Lifecycle, Room, ExifInterface | giao diện, lưu lịch sử, đọc EXIF | Apache-2.0 |
+| Kotlin, kotlinx.coroutines | ngôn ngữ, chạy nền | Apache-2.0 |
+| openpnp OpenCV 4.9 (chỉ để test core trên máy tính) | test | BSD-3 / Apache-2.0 |
+
+Hai file `app/src/main/assets/models/realesr_compact_*.onnx` xuất từ bản PC bằng `tools/export_onnx.py`; ONNX Runtime trên máy tính ra giống PyTorch tới 95 dB. File `retinaface_mnet025.onnx` xuất bằng `tools/export_face_onnx.py`. GFPGAN (Chân dung AI) sẽ được chuyển sang ONNX ở bước sau. CodeFormer không dùng, vì giấy phép của nó không cho phép dùng thương mại.
+
+## Thay đổi ở 0.7: Chất lượng cao nhất qua máy chủ
+
+- Thẻ **Chất lượng cao nhất** trên màn hình chỉnh: bật thì ảnh gửi tới máy chủ Nét Ảnh trên PC (bản PC: `NetAnh.exe
+  --may-chu`), chọn mức Cao nhất (6: RestoreFormer++ cho mặt, DAT-2 cho cả ảnh), Tối đa (5) hoặc Tự động.
+- **Cài đặt máy chủ**: tìm máy tính trong wifi (UDP broadcast cổng 8766) hoặc nhập địa chỉ (IP wifi, Tailscale
+  100.x.x.x, hoặc `https://…` của Cloudflare Tunnel / GPU thuê), nhập mã 6 số hiện trên máy tính để ghép nối một lần.
+- Gửi nguyên file gốc (giữ EXIF, không nén lại) nếu là JPG/PNG/WebP dưới 30 MB, còn lại (HEIC) nén JPEG 95. Máy chủ
+  trả ảnh cạnh dài tối đa 4096 px. Hiện tiến độ của máy chủ (chờ, nạp model, làm nét mặt 2/5…), Huỷ được.
+- Máy chủ tắt, mất wifi, lỗi, hết thời gian: **tự xử lý trên điện thoại** với thông số đang chọn và báo lý do. Máy tính
+  huỷ ghép nối thì app xoá token và nhắc nhập mã mới. Mất mạng ngắn khi đang chờ được thử lại 30 giây.
+- Máy khách ở `core/…/remote/RemoteClient.kt` (chỉ dùng java.net, test được trên JVM): `RemoteTest` đã chạy với máy
+  chủ PC thật (ghép nối, sai mã, token sai, mức 6 ra ảnh có 5 mặt làm bằng RestoreFormer++).
+- Quyền mới: INTERNET, ACCESS_NETWORK_STATE; cho phép HTTP (máy chủ trong mạng nhà) trong `network_security_config.xml`.
+- API và cách cài máy chủ: `docs/MAY_CHU.md` của bản PC.
+
+## Thay đổi ở 0.6
+
+- Tông tươi sáng, trong trẻo (`Tone.kt`, cổng của `net_anh/tone.py` bản PC 0.7), bật sẵn mức 0,6: ảnh sau sửa hết u ám. Đo bản PC trên 15 ảnh: mặt sáng hơn 6 điểm L, độ tươi màu +13 %, điểm cháy không tăng.
+- Phóng to Tự động theo cỡ ảnh (mặc định): ảnh nhỏ dưới 1000 px phóng 4× thay vì 2×; xem cùng cỡ, ảnh 4× nét gấp khoảng 2,5 lần mà vẫn giống ảnh gốc như 2× (đo bản PC).
+- Cảnh báo ảnh rất nhỏ (dưới 400 px). Nhận hình đồ hoạ chính xác hơn với ảnh chụp tối. Gồm cả bản sửa lỗi 0.5.1.
+
+## Thay đổi ở 0.5.1 (audit, chỉ sửa lỗi)
+
+- Thoát app khi đang xử lý (hoặc đang nạp model, đang mở ảnh) không còn đóng phiên ONNX và giải phóng ảnh trong lúc luồng xử lý vẫn dùng: trước đây có thể sập app do lỗi bộ nhớ native. Giờ đợi việc đang chạy dừng rồi mới giải phóng.
+
+## Chưa làm / bước tiếp
+
+- Chưa build và chưa chạy thử trên máy Android thật. Máy cloud dùng để viết mã không tải được Android SDK. Phần giao
+  diện máy chủ (thẻ Chất lượng cao nhất, hộp Cài đặt máy chủ) vì vậy chưa biên dịch thử; phần máy khách trong `core` đã
+  biên dịch và chạy test.
+- Token máy chủ lưu trong SharedPreferences thường (chưa mã hoá bằng Keystore).
+- Chân dung AI bằng GFPGAN ONNX (dò mặt đã có).
+- Đo tốc độ thật trên điện thoại; trên CPU máy chủ, ảnh 240×240 phóng 2× mất 0,33 giây.

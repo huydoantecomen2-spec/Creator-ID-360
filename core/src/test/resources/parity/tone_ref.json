@@ -1,0 +1,44 @@
+{
+ "faces": {
+  "amount": 0.6,
+  "a": 0.3162564922571182,
+  "b0": 0.0012268235441297293,
+  "changed": true,
+  "note": "Tông tươi sáng: tông giữa sáng thêm 16 %, làm trong, tăng độ rực nhẹ"
+ },
+ "faces_full": {
+  "amount": 1.0,
+  "a": 0.5270941537618637,
+  "b0": 0.002044705906882882,
+  "changed": true,
+  "note": "Tông tươi sáng: tông giữa sáng thêm 26 %, làm trong, tăng độ rực nhẹ"
+ },
+ "faces_nobox": {
+  "amount": 0.6,
+  "a": 0.33,
+  "b0": 0.0012268235441297293,
+  "changed": true,
+  "note": "Tông tươi sáng: tông giữa sáng thêm 17 %, làm trong, tăng độ rực nhẹ"
+ },
+ "dark_noface": {
+  "amount": 0.6,
+  "a": 0.24079217299818995,
+  "b0": 0.01691011816263199,
+  "changed": true,
+  "note": "Tông tươi sáng: tông giữa sáng thêm 12 %, làm trong, tăng độ rực nhẹ"
+ },
+ "sharp": {
+  "amount": 1.0,
+  "a": 0.42236120223999024,
+  "b0": 0.018105177953839303,
+  "changed": true,
+  "note": "Tông tươi sáng: tông giữa sáng thêm 21 %, làm trong, tăng độ rực nhẹ"
+ },
+ "logo": {
+  "amount": 1.0,
+  "a": 0.0,
+  "b0": 0.048,
+  "changed": false,
+  "note": ""
+ }
+}

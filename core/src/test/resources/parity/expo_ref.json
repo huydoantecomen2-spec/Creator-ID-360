@@ -1,0 +1,74 @@
+{
+ "dark": {
+  "kind": "tối",
+  "gain": 1.7061166896341016,
+  "lift": 1.0,
+  "face_b": 0.0,
+  "note": "Ảnh thiếu sáng: làm sáng 1.7 lần (giữ màu, không cháy vùng sáng)",
+  "face_y": 0.2053196132183075,
+  "bg_y": 0.44197651743888855,
+  "p99": 0.5275137424468994,
+  "median": 0.18009020388126373,
+  "graphic": false
+ },
+ "bright": {
+  "kind": "sáng",
+  "gain": 0.6567871927055778,
+  "lift": 1.0,
+  "face_b": 0.0,
+  "note": "Ảnh quá sáng: hạ sáng còn 66 %, giữ vùng trắng",
+  "face_y": 0.6394765377044678,
+  "bg_y": 1.0,
+  "p99": 1.0,
+  "median": 0.560170590877533,
+  "graphic": false
+ },
+ "backlit": {
+  "kind": "ngược sáng",
+  "gain": 1.0,
+  "lift": 1.7667843138700314,
+  "face_b": 0.22640001773834229,
+  "note": "Ảnh ngược sáng: nâng sáng người 1.8 lần, giữ nền sáng",
+  "face_y": 0.22640001773834229,
+  "bg_y": 0.8719813823699951,
+  "p99": 1.0,
+  "median": 0.23931372165679932,
+  "graphic": false
+ },
+ "dark_noface": {
+  "kind": "tối",
+  "gain": 3.0,
+  "lift": 1.0,
+  "face_b": 0.0,
+  "note": "Ảnh thiếu sáng: làm sáng 3.0 lần (giữ màu, không cháy vùng sáng)",
+  "face_y": null,
+  "bg_y": null,
+  "p99": 0.24888251721858978,
+  "median": 0.14756079018115997,
+  "graphic": false
+ },
+ "sharp": {
+  "kind": "",
+  "gain": 1.0,
+  "lift": 1.0,
+  "face_b": 0.0,
+  "note": "",
+  "face_y": null,
+  "bg_y": null,
+  "p99": 0.9405882954597473,
+  "median": 0.4061294198036194,
+  "graphic": false
+ },
+ "logo": {
+  "kind": "",
+  "gain": 1.0,
+  "lift": 1.0,
+  "face_b": 0.0,
+  "note": "",
+  "face_y": null,
+  "bg_y": null,
+  "p99": 1.0,
+  "median": 1.0,
+  "graphic": true
+ }
+}
