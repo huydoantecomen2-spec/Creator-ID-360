@@ -2,13 +2,17 @@
 # Chụp màn hình giao diện trên máy ảo: mở ảnh mẫu qua bộ chọn ảnh, chụp Đơn giản, Chuyên sâu, sau khi làm nét, 3 nút.
 set -x
 OUT=shots; mkdir -p $OUT
+adb shell settings put global hide_error_dialogs 1; sleep 60
 adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
 adb push .github/shots/sample.jpg /sdcard/Pictures/sample.jpg
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/sample.jpg
 sleep 3
-shot() { adb exec-out screencap -p > $OUT/$1.png; }
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb shell cat /sdcard/ui.xml; }
+# máy ảo chậm hay bật hộp "System UI isn't responding": bấm Wait cho tắt
+calm() { for k in 1 2 3; do x=$(dump | tr '>' '\n' | grep -m1 'text="Wait"' | grep -o '[0-9]*' | tail -4 | tr '\n' ' '); [ -z "$x" ] && return; set -- $x; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; done; }
+shot() { calm; adb exec-out screencap -p > $OUT/$1.png; }
 tap_match() { # $1 = mẫu grep trong thuộc tính
+  calm
   b=$(dump | tr '>' '\n' | grep -m1 "$1" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | grep -o '[0-9]*' | tr '\n' ' ')
   set -- $b; [ -z "$1" ] && { echo "không thấy"; return 1; }
   adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 ))
