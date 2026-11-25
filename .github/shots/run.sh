@@ -15,7 +15,8 @@ tap_match() { # $1 = mẫu grep trong thuộc tính
 }
 adb shell am start -n vn.netanh.app/.MainActivity; sleep 10; shot 00_empty
 tap_match 'text="Chọn ảnh"'; sleep 5; shot 01_picker
-tap_match 'content-desc="Photo' || tap_match 'content-desc="Ảnh' || tap_match 'class="android.widget.ImageView".*clickable="true"'
+tap_match 'text="sample.jpg"' || tap_match 'content-desc="Photo' || { tap_match 'content-desc="Show roots"' && sleep 2 && tap_match 'text="Images"' && sleep 3 && tap_match 'text="Pictures"' && sleep 3 && tap_match 'text="sample.jpg"'; }
+sleep 2; shot 01b_after_pick
 sleep 15; shot 02_simple
 tap_match 'text="Làm nét"'; sleep 3; shot 03_busy
 for i in $(seq 1 30); do sleep 5; dump | grep -q 'Lưu vào Thư viện' && break; done; sleep 2; shot 04_done
