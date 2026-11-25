@@ -36,5 +36,8 @@ jobs:
           gh release delete "v$VER" -y --cleanup-tag || true
           gh release create "v$VER" NetAnh-$VER-*.apk --title "Nét ảnh $VER" --notes "Điện thoại thông thường: tải bản arm64-v8a. Máy rất cũ (32-bit): armeabi-v7a. Build từ ${GITHUB_SHA::7}"
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
-          git checkout --orphan apk-out; git rm -rfq --cached .; git add -f NetAnh-$VER-*.apk
+          # nhánh apk: APK cắt thành phần 90 MB (GitHub chặn file trên 100 MB); ghép lại: cat NetAnh-*.apk.part* > NetAnh.apk
+          git checkout --orphan apk-out; git rm -rfq --cached .
+          for f in NetAnh-$VER-*.apk; do split -b 90m -d "$f" "$f.part"; done
+          git add -f NetAnh-$VER-*.apk.part*
           git commit -qm "APK $VER"; git push -f origin HEAD:apk
