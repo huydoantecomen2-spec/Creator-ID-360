@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,3 +24,16 @@ jobs:
         with:
           name: NetAnh-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # Đăng APK thành bản phát hành (tải thẳng trên điện thoại ở mục Releases) và lưu vào nhánh apk
+      - name: Phát hành APK
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk NetAnh-$VER.apk
+          gh release delete "v$VER" -y --cleanup-tag || true
+          gh release create "v$VER" NetAnh-$VER.apk --title "Nét ảnh $VER" --notes "APK bản debug, build từ ${GITHUB_SHA::7}"
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout --orphan apk-out; git rm -rfq --cached .; git add -f NetAnh-$VER.apk
+          git commit -qm "APK $VER"; git push -f origin HEAD:apk
