@@ -1,5 +1,18 @@
 # Beauty HDR Android: bản 0.8 (trên máy + máy chủ tuỳ chọn)
 
+
+## Mới trong 0.9: giao diện hai chế độ (theo demo huy duyệt 2026-11-25)
+
+- Ảnh ở trên, bảng điều khiển kéo lên từ dưới, 3 nấc (thu gọn, nửa, mở hết); chạm vạch xám để đổi nấc.
+- **Đơn giản**: dòng phân tích ảnh + Dùng đề xuất; 1 Loại ảnh (Tự động, Chân dung, Ảnh cũ, Ảnh thẻ, Phong cảnh, Ảnh tối);
+  2 Mức nét Tự động + 1–6 (mức 6 = gửi máy tính); nút Làm nét ở đáy. Ảnh thẻ hiện màu nền, Ảnh cũ hiện vá, hồi màu, xoay.
+- **Chuyên sâu**: ô tìm thông số, 9 preset, 9 nhóm thu gọn (Mức nét và chế độ, Khuôn mặt, Ánh sáng và tông, Màu sắc,
+  Độ nét và nhiễu, Khôi phục ảnh cũ, Đổi nền, Chất lượng cao nhất, Lưu ảnh); nhóm đã chỉnh có chấm vàng và Đặt lại.
+- Hai chế độ dùng chung một bộ thông số và một thang mức (core `Levels`): đổi loại ảnh giữ mức; mức 6 ⇔ Chất lượng cao
+  nhất, chưa ghép nối thì mở hộp ghép nối, đóng mà chưa ghép thì về mức cũ; preset bên Chuyên sâu đổi loại ảnh bên Đơn giản.
+- Nút chính đổi theo trạng thái: Làm nét → tiến độ + Huỷ → Lưu vào Thư viện + Chia sẻ; nằm trên thanh điều hướng hệ thống.
+- Màu xám trung tính, góc 2 dp, một màu nhấn xanh thép như bản PC 0.12 (`ui/Theme.kt`).
+
 ## Mới trong 0.8 (đưa từ bản PC 0.8.1–0.10 sang)
 
 | Tính năng | Trên điện thoại | Khi bật Chất lượng cao nhất (máy tính PC 0.10.1+) |

@@ -25,6 +25,8 @@ import vn.netanh.app.io.OutFormat
 import vn.netanh.core.AgeGender
 import vn.netanh.core.Analysis
 import vn.netanh.core.FaceStyles
+import vn.netanh.core.Levels
+import vn.netanh.core.Backdrop
 import vn.netanh.core.PresetError
 import vn.netanh.core.PresetLibrary
 import vn.netanh.core.PresetSet
@@ -43,7 +45,18 @@ import vn.netanh.core.recommend
 import vn.netanh.core.remote.RemoteClient
 import java.io.File
 
-data class Result(val bitmap: Bitmap, val report: Report, val settings: Settings, val preset: Preset)
+data class Result(val bitmap: Bitmap, val report: Report, val settings: Settings, val preset: Preset,
+    val remote: Boolean = false, val level: Int = 0)
+
+/** Loại ảnh ở chế độ Đơn giản: mỗi loại ứng với một preset (giống bản PC 0.12). */
+enum class Kind(val label: String, val hint: String, val preset: Preset) {
+    AUTO("Tự động", "App tự nhận loại ảnh và chọn cách làm.", Preset.AUTO),
+    PORTRAIT("Chân dung", "Làm rõ mặt bằng AI, giữ đúng người, theo tuổi và giới tính.", Preset.PORTRAIT),
+    OLD("Ảnh cũ", "Ảnh in cũ chụp lại: vá bụi, vết ố, hồi màu phai, xoay thẳng.", Preset.RESTORE),
+    ID("Ảnh thẻ", "Đổi màu nền trơn, làm rõ mặt. Nền nhiều vật thể thì giữ nguyên.", Preset.PORTRAIT),
+    SCENE("Phong cảnh", "Phóng to cả ảnh bằng AI. Hợp phong cảnh, đồ vật, chữ.", Preset.SHARP),
+    DARK("Ảnh tối", "Sửa ảnh tối, ngược sáng, giảm nhiễu. Không tạo chi tiết giả.", Preset.LOW_LIGHT),
+}
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val db = AppDb.get(app)
@@ -95,6 +108,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var phoneChoice by mutableStateOf("auto"); private set
     private var detectedPhone = "generic"
     var phoneInfo by mutableStateOf(""); private set
+    var phoneDesc by mutableStateOf(""); private set
     private fun phoneKey() = if (phoneChoice == "auto") detectedPhone else phoneChoice
 
     var preset by mutableStateOf(Preset.AUTO); private set
@@ -137,9 +151,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     aiModes = Mode.entries.filter { it.needsAi && enhancer.available(it) }.toSet())
                 autoSettings = rec.settings
                 reasons = listOf("Gợi ý: ${rec.preset.label} / ${rec.settings.mode.label}") + rec.reasons + an.warnings
-                preset = Preset.AUTO
-                settings = rec.settings.copy(subject = settings.subject, bgColor = settings.bgColor, keepLips = settings.keepLips)
+                phoneDesc = desc
+                settings = settings.copy(phone = phoneKey(), wb = -1.0, skinTone = -1.0)
                 results = emptyList()
+                savedUri = null
+                // ảnh mới: giữ loại ảnh và mức người dùng đã chọn, tính lại theo phân tích của ảnh này
+                rebuild()
             } catch (e: ImageError) {
                 message = e.message
             } catch (e: OutOfMemoryError) {
@@ -154,13 +171,125 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Đổi preset; máy chụp và hai mức sửa màu (cân bằng trắng, sửa da) là lựa chọn riêng nên được giữ. */
     fun choosePreset(p: Preset) {
+        if (p == Preset.CUSTOM) { preset = p; return }
         preset = p
-        val base = when (p) {
-            Preset.AUTO -> autoSettings
-            Preset.CUSTOM -> settings
-            else -> p.applyTo(Settings(upscale = settings.upscale))
+        val base = keepChoices(if (p == Preset.AUTO) autoSettings else p.applyTo(Settings(upscale = settings.upscale)), p)
+        intendedMode = base.mode
+        settings = withLevel(base, p)
+        refSettings = settings
+        syncKind()
+        if (p == Preset.AUTO) kind = Kind.AUTO
+    }
+
+    // ----- giao diện 0.9: chế độ Đơn giản / Chuyên sâu dùng chung một bộ thông số
+
+    private val uiPrefs = app.getSharedPreferences("ui", 0)
+    var proMode by mutableStateOf(uiPrefs.getBoolean("pro", false)); private set
+    fun setPro(on: Boolean) { proMode = on; uiPrefs.edit().putBoolean("pro", on).apply() }
+
+    var kind by mutableStateOf(Kind.AUTO); private set
+    /** Mức nét 1–6 người dùng chọn; [levelAuto] = Tự động (mức theo ảnh, [autoLevel]). */
+    var level by mutableStateOf(3); private set
+    var levelAuto by mutableStateOf(true); private set
+    val autoLevel: Int get() = Levels.auto(analysis)
+    val effectiveLevel: Int get() = if (levelAuto) autoLevel else level
+    /** Mức 6: gửi lên máy tính. */
+    val remoteOn: Boolean get() = !levelAuto && level == Levels.REMOTE
+    /** Chế độ loại ảnh / preset muốn (trước khi áp mức), để đổi mức qua lại không làm Phong cảnh thành Chân dung. */
+    private var intendedMode = Mode.QUICK
+    /** Thông số ngay sau lần chọn loại ảnh / preset / mức gần nhất: Chuyên sâu so với nó để đánh dấu nhóm đã chỉnh. */
+    var refSettings by mutableStateOf(Settings()); private set
+    /** Giao diện cần mở hộp ghép nối máy tính (chọn mức 6 khi chưa ghép nối). */
+    var askPair by mutableStateOf(false); private set
+    private var prevLevel = 5 to false
+
+    private fun withLevel(s: Settings, p: Preset): Settings =
+        if (levelAuto && p == Preset.AUTO) s else Levels.apply(s, effectiveLevel, intendedMode, ::isAvailable)
+
+    /** Dựng lại thông số từ loại ảnh và mức đang chọn. */
+    private fun rebuild() {
+        val k = kind
+        val p = k.preset
+        var base = keepChoices(if (p == Preset.AUTO) autoSettings else p.applyTo(Settings(upscale = settings.upscale)), p)
+        if (k == Kind.SCENE) base = base.copy(mode = Mode.UPSCALE)
+        base = base.copy(bgColor = if (k == Kind.ID) (settings.bgColor ?: Backdrop.COLORS[1].second.toList()) else null)
+        preset = p
+        intendedMode = base.mode
+        settings = withLevel(base, p)
+        refSettings = settings
+    }
+
+    fun chooseKind(k: Kind) { kind = k; rebuild() }
+
+    /** Dùng đề xuất của phân tích ảnh: loại Tự động, mức Tự động. */
+    fun useSuggestion() { chooseLevel(auto = true); chooseKind(Kind.AUTO) }
+
+    fun chooseLevel(auto: Boolean, l: Int = level) {
+        if (!auto && l == Levels.REMOTE && !remoteOn) prevLevel = level to levelAuto
+        levelAuto = auto
+        level = if (auto) autoLevel else l.coerceIn(1, Levels.REMOTE)
+        val remote = remoteOn
+        if (remote) remotePrefs.level = "6"
+        remotePrefs.enabled = remote && remotePrefs.paired
+        syncRemote()
+        if (remote && !remotePrefs.paired) askPair = true
+        if (remote) checkServer()
+        if (levelAuto && preset == Preset.AUTO) {
+            settings = keepChoices(autoSettings, Preset.AUTO); intendedMode = settings.mode
+        } else settings = Levels.apply(settings, effectiveLevel, intendedMode, ::isAvailable)
+        refSettings = if (levelAuto && preset == Preset.AUTO) settings
+            else Levels.apply(refSettings, effectiveLevel, intendedMode, ::isAvailable)
+    }
+
+    fun requestPair() { askPair = true }
+
+    /** Hộp ghép nối đóng: chưa ghép nối mà đang chọn mức 6 thì quay về mức trước. */
+    fun pairDialogClosed() {
+        askPair = false
+        if (remoteOn && !remotePrefs.paired) {
+            val (l, a) = prevLevel
+            chooseLevel(a, if (l == Levels.REMOTE) Levels.MAX_LOCAL else l)
+            message = "Chưa ghép nối máy tính nên giữ mức ${effectiveLevel} ${Levels.name(effectiveLevel)}."
         }
-        settings = keepChoices(base, p)
+    }
+
+    /** Loại ảnh bên Đơn giản đi theo thông số đổi bên Chuyên sâu. */
+    private fun syncKind() {
+        val s = settings
+        kind = when {
+            s.restoring -> Kind.OLD
+            s.bgColor != null -> Kind.ID
+            s.lowLight -> Kind.DARK
+            intendedMode == Mode.UPSCALE -> Kind.SCENE
+            kind in setOf(Kind.OLD, Kind.ID, Kind.DARK, Kind.SCENE) -> if (intendedMode == Mode.PORTRAIT) Kind.PORTRAIT else Kind.AUTO
+            else -> kind
+        }
+    }
+
+    /** Đặt lại một nhóm bên Chuyên sâu: chép các trường của nhóm từ [refSettings]. */
+    fun resetGroup(f: (cur: Settings, ref: Settings) -> Settings) { settings = f(settings, refSettings); syncKind() }
+
+    /** Đã đổi thông số sau lần làm nét gần nhất (nút chính quay về Làm nét). */
+    val dirty: Boolean get() = current?.let { r ->
+        r.settings.copy(faceStyles = null) != settings.copy(faceStyles = null) || r.remote != remoteOn
+    } ?: true
+
+    var savedUri by mutableStateOf<Uri?>(null); private set
+    private var savedFor: Result? = null
+    /** Uri ảnh vừa lưu cần mở bảng Chia sẻ (giao diện xử lý rồi đặt về null). */
+    var shareUri by mutableStateOf<Uri?>(null)
+
+    fun share() {
+        val r = current ?: return
+        val u = savedUri
+        if (u != null && savedFor === r) shareUri = u else save(thenShare = true)
+    }
+
+    fun close() {
+        if (busy) return
+        originalMat?.release(); originalMat = null
+        original = null; sourceUri = null; analysis = null; reasons = emptyList(); results = emptyList(); savedUri = null
+        phoneInfo = ""; phoneDesc = ""
     }
 
     /** Máy chụp, sửa màu, đối tượng, đổi nền, giữ môi là lựa chọn riêng của người dùng: giữ khi đổi preset. */
@@ -175,16 +304,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         settings = settings.copy(phone = phoneKey(), wb = -1.0, skinTone = -1.0)
     }
 
-    fun chooseMode(m: Mode) { settings = settings.copy(mode = m); preset = Preset.CUSTOM }
+    fun chooseMode(m: Mode) { settings = settings.copy(mode = m); intendedMode = m; preset = Preset.CUSTOM; syncKind() }
 
     /** Đổi một thông số: preset chuyển sang Tuỳ chỉnh (đặc tả mục 7). */
-    fun adjust(change: (Settings) -> Settings) { settings = change(settings); preset = Preset.CUSTOM }
+    fun adjust(change: (Settings) -> Settings) { settings = change(settings); preset = Preset.CUSTOM; syncKind() }
 
     fun setScale(k: Int) { settings = settings.copy(upscale = k) }
 
     fun resetAdjust() {
-        choosePreset(Preset.AUTO)
         settings = settings.copy(wb = -1.0, skinTone = -1.0)
+        chooseLevel(auto = true)
+        chooseKind(Kind.AUTO)
     }
 
     fun run() {
@@ -195,7 +325,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         token = CancelToken()
         val t = token
         val uri = sourceUri
-        val remote = remoteEnabled && remotePrefs.paired && uri != null
+        val remote = remoteOn && remotePrefs.paired && uri != null
         busy = true; progress = if (remote) "Đang kết nối máy chủ…" else "Đang xử lý…"
         job = viewModelScope.launch {
             try {
@@ -212,7 +342,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         processLocal(src, s, p, t)
                     }
                 } else processLocal(src, s, p, t)
-                results = (results + r).takeLast(3) // giữ 3 bước hoàn tác cho đỡ tốn bộ nhớ
+                results = (results + r.copy(remote = remote, level = effectiveLevel)).takeLast(3) // giữ 3 bước hoàn tác cho đỡ tốn bộ nhớ
                 message = fallbackNote ?: r.report.summary()
             } catch (e: CancelledException) {
                 message = "Đã huỷ."
@@ -238,7 +368,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         val orig = original ?: throw IllegalStateException("Chưa có ảnh")
         val bytes = ImageIo.uploadBytes(ctx, uri, orig)
-        val level = remoteLevel
+        val level = "6"
         val c = RemoteClient(remotePrefs.address, remotePrefs.token)
         val extra = RemoteClient.extraParams(s, FaceStyles.stylesJson(activeSet))
         // máy tính bản cũ (trước PC 0.10.1) bỏ qua khôi phục ảnh cũ, đổi nền, preset đối tượng: báo cho người dùng
@@ -281,10 +411,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         remoteName = remotePrefs.serverName; remotePaired = remotePrefs.paired
     }
 
+    /** Công tắc Chất lượng cao nhất bên Chuyên sâu = chọn / bỏ mức 6. */
     fun setRemote(on: Boolean) {
-        if (on && !remotePrefs.paired) { message = "Hãy ghép nối với máy tính trước (nút Cài đặt máy chủ)."; return }
-        remotePrefs.enabled = on; syncRemote()
-        if (on) checkServer()
+        if (on) chooseLevel(false, Levels.REMOTE)
+        else { val (l, a) = prevLevel; chooseLevel(a, if (l == Levels.REMOTE) Levels.MAX_LOCAL else l) }
     }
 
     fun chooseRemoteLevel(level: String) { remotePrefs.level = level; syncRemote() }
@@ -332,18 +462,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val info = c.info()
                     val tok = c.pair(code, Build.MODEL ?: "Điện thoại")
                     remotePrefs.address = address.trim(); remotePrefs.token = tok; remotePrefs.serverName = info.name
-                    remotePrefs.enabled = true
-                    "Đã ghép nối với ${info.label}. Bật sẵn Chất lượng cao nhất."
+                    "Đã ghép nối với ${info.label}. Mức 6 sẵn sàng."
                 } catch (e: RemoteClient.RemoteError) {
                     e.message ?: "Lỗi ghép nối"
                 }
             }
+            if (remotePrefs.paired) { chooseLevel(false, Levels.REMOTE); askPair = false; message = remoteStatus }
             syncRemote()
             remoteWorking = false
         }
     }
 
-    fun unpair() { remotePrefs.unpair(); syncRemote(); remoteStatus = "Đã bỏ ghép nối" }
+    fun unpair() {
+        remotePrefs.unpair(); syncRemote(); remoteStatus = "Đã bỏ ghép nối"
+        if (remoteOn) chooseLevel(false, Levels.MAX_LOCAL)
+    }
 
     // ----- preset theo đối tượng: thư viện bộ preset (file .netanh.json dùng chung với bản PC)
 
@@ -417,7 +550,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- đổi nền, khôi phục ảnh cũ
 
-    fun setBackground(bgr: List<Int>?) { settings = settings.copy(bgColor = bgr) }
+    fun setBackground(bgr: List<Int>?) { settings = settings.copy(bgColor = bgr); syncKind() }
 
     fun cancel() { token.cancel(); progress = "Đang huỷ…" }
 
@@ -425,13 +558,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun restoreOriginal() { results = emptyList() }
 
-    fun save() {
+    init {
+        // lần trước đang dùng mức 6 và còn ghép nối: giữ
+        if (remotePrefs.enabled && remotePrefs.paired) { levelAuto = false; level = Levels.REMOTE }
+    }
+
+    fun save(thenShare: Boolean = false) {
         val r = current ?: run { message = "Chưa có kết quả để lưu."; return }
         if (busy) return
         busy = true; progress = "Đang lưu…"
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val saved = withContext(Dispatchers.IO) {
                     val ctx = getApplication<Application>()
                     val uri = ImageIo.save(ctx, r.bitmap, sourceName, format, quality)
                     val thumb = ImageIo.saveThumb(ctx, r.bitmap, System.currentTimeMillis().toString())
@@ -443,7 +581,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                             settingsJson = r.settings.toString(),
                         )
                     )
+                    uri
                 }
+                savedUri = saved; savedFor = r
+                if (thenShare) shareUri = saved
                 message = "Đã lưu vào Ảnh › Pictures/NetAnh (${format.label}). Ảnh gốc giữ nguyên."
             } catch (e: Exception) {
                 message = "Lưu thất bại: ${e.message}"

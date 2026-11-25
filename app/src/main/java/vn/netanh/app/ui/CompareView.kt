@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -43,10 +45,14 @@ import kotlin.math.roundToInt
  * So sánh trước/sau cùng tỉ lệ (đặc tả mục 9): kéo thanh dọc để so, chụm hai ngón để zoom, kéo để di chuyển,
  * chạm đúp để về vừa khung. Không có [after] thì chỉ hiện ảnh gốc.
  */
+enum class CompareMode { BEFORE, SPLIT, AFTER }
+
 @Composable
-fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
+fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier, show: CompareMode = CompareMode.SPLIT) {
     val beforeImg = remember(before) { before.asImageBitmap() }
-    val afterImg = remember(after) { after?.asImageBitmap() }
+    val afterAll = remember(after) { after?.asImageBitmap() }
+    val afterImg = if (show == CompareMode.BEFORE) null else afterAll
+    val onlyAfter = show == CompareMode.AFTER && afterImg != null
     var split by remember { mutableFloatStateOf(0.5f) }
     // đổi ảnh thì về vừa khung
     var zoom by remember(before, after) { mutableFloatStateOf(1f) }
@@ -85,7 +91,9 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
                 translate(pan.x, pan.y)
                 scale(zoom, zoom, pivot = Offset.Zero)
             }) {
-                if (afterImg == null) {
+                if (onlyAfter) {
+                    drawImage(afterImg!!, dstOffset = dstOff, dstSize = dstSize, filterQuality = FilterQuality.Medium)
+                } else if (afterImg == null) {
                     drawImage(beforeImg, dstOffset = dstOff, dstSize = dstSize, filterQuality = FilterQuality.Medium)
                 } else {
                     // cắt theo vị trí thanh trên màn hình, quy về toạ độ trước khi zoom
@@ -99,7 +107,7 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (afterImg != null && box.width > 0) {
+        if (afterImg != null && !onlyAfter && box.width > 0) {
             val x = with(density) { (box.width * split).toDp() }
             Box(
                 Modifier
@@ -113,10 +121,12 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
                         }
                     }
             ) {
-                Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color.White))
+                Box(Modifier.align(Alignment.Center).width(1.dp).fillMaxHeight().background(Color(0xD9FFFFFF)))
+                Box(Modifier.align(Alignment.Center).width(13.dp).height(32.dp).background(Color(0xFFE6E6E6))
+                    .border(1.dp, Color(0xFF222222)))
             }
-            Label("Trước", Modifier.align(Alignment.TopStart))
-            Label("Sau", Modifier.align(Alignment.TopEnd))
+            Label("Trước", Modifier.align(Alignment.BottomStart))
+            Label("Sau", Modifier.align(Alignment.BottomEnd))
         }
     }
 }
@@ -125,6 +135,6 @@ fun CompareView(before: Bitmap, after: Bitmap?, modifier: Modifier = Modifier) {
 private fun Label(text: String, modifier: Modifier) {
     Text(
         text, color = Color.White, fontSize = 12.sp,
-        modifier = modifier.padding(8.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
+        modifier = modifier.padding(8.dp).background(Color(0xA6000000), RoundedCornerShape(1.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
     )
 }
