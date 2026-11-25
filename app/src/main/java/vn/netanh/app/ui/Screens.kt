@@ -282,7 +282,7 @@ fun HistoryScreen(vm: EditorViewModel, onBack: () -> Unit) {
         }
         LazyColumn(Modifier.padding(pad)) {
             items(items, key = { it.id }) { e ->
-                Card(Modifier.fillMaxWidth().padding(8.dp), onClick = {
+                Card(modifier = Modifier.fillMaxWidth().padding(8.dp), onClick = {
                     // mở ảnh đã lưu bằng ứng dụng xem ảnh của máy
                     runCatching {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(e.outputUri), "image/*")
