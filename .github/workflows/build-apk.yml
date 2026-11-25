@@ -23,7 +23,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NetAnh-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/*.apk
       # Đăng APK thành bản phát hành (tải thẳng trên điện thoại ở mục Releases) và lưu vào nhánh apk
       - name: Phát hành APK
         if: github.ref == 'refs/heads/main'
@@ -31,9 +31,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          cp app/build/outputs/apk/debug/app-debug.apk NetAnh-$VER.apk
+          for a in arm64-v8a armeabi-v7a; do cp app/build/outputs/apk/debug/app-$a-debug.apk NetAnh-$VER-$a.apk; done
+          ls -la NetAnh-*.apk
           gh release delete "v$VER" -y --cleanup-tag || true
-          gh release create "v$VER" NetAnh-$VER.apk --title "Nét ảnh $VER" --notes "APK bản debug, build từ ${GITHUB_SHA::7}"
+          gh release create "v$VER" NetAnh-$VER-*.apk --title "Nét ảnh $VER" --notes "Điện thoại thông thường: tải bản arm64-v8a. Máy rất cũ (32-bit): armeabi-v7a. Build từ ${GITHUB_SHA::7}"
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
-          git checkout --orphan apk-out; git rm -rfq --cached .; git add -f NetAnh-$VER.apk
+          git checkout --orphan apk-out; git rm -rfq --cached .; git add -f NetAnh-$VER-*.apk
           git commit -qm "APK $VER"; git push -f origin HEAD:apk

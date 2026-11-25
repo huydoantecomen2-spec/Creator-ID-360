@@ -15,8 +15,17 @@ android {
         targetSdk = 35
         versionCode = 9
         versionName = "0.7.1"
-        // OpenCV có thư viện cho mọi kiến trúc (~118 MB); chỉ giữ máy thật 64/32-bit và giả lập x86_64
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+
+    // OpenCV + ONNX Runtime nặng (~255 MB nếu gộp mọi kiến trúc) → mỗi kiến trúc một APK.
+    // Điện thoại đời mới (2017 trở lại đây) dùng bản arm64-v8a.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
     }
 
     buildTypes {
@@ -30,7 +39,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    packaging { jniLibs { useLegacyPackaging = true } } // nén thư viện .so → APK nhẹ hơn nhiều
     androidResources { noCompress += "onnx" }
 }
 
