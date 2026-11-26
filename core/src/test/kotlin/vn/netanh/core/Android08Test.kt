@@ -94,7 +94,8 @@ class Android08Test {
         val (sets, warn) = FaceStyles.loads(file("preset_pc.netanh.json").readBytes())
         assertTrue(warn.isEmpty())
         assertEquals("Bộ của PC", sets[0].name)
-        assertEquals(FaceStyles.DEFAULT_SET.styles, sets[0].styles)
+        // file PC 0.9 (định dạng 1) chưa có nút matte: đọc ra matte = 0
+        assertEquals(FaceStyles.DEFAULT_SET.styles.mapValues { it.value.copy(matte = 0.0) }, sets[0].styles)
         val text = FaceStyles.dumps(sets, "Nét Ảnh Android")
         val (back, w2) = FaceStyles.loads(text)
         assertTrue(w2.isEmpty())
@@ -106,11 +107,12 @@ class Android08Test {
     @Test fun badFileWarningsLikePc() {
         val (sets, warn) = FaceStyles.loads(file("preset_bad.netanh.json").readBytes())
         @Suppress("UNCHECKED_CAST")
-        assertEquals(ref["bad_warn"] as List<String>, warn)
+        // file mẫu ghi định dạng 2: từ 0.10 (định dạng 3) không còn là "bản mới hơn"
+        assertEquals((ref["bad_warn"] as List<String>).filterNot { it.startsWith("file tạo bằng bản") }, warn)
         assertEquals(ref["bad_name"], sets[0].name)
         @Suppress("UNCHECKED_CAST")
         val w = ref["bad_woman"] as Map<String, Any?>
-        for (k in FaceStyles.KNOBS) assertEquals(k, d(w[k]), sets[0].styles["woman"]!!.get(k), 1e-9)
+        for (k in FaceStyles.KNOBS) if (w[k] != null) assertEquals(k, d(w[k]), sets[0].styles["woman"]!!.get(k), 1e-9)
         assertTrue(sets[0].id.matches(Regex("[0-9a-f]{12}")))
         for (bad in listOf("", "{", "[]", "{\"format\":\"khac\"}", "{\"format\":\"net-anh-preset-set\",\"version\":true,\"sets\":[]}",
             "{\"format\":\"net-anh-preset-set\",\"version\":1,\"sets\":[]}")) {
@@ -121,13 +123,13 @@ class Android08Test {
 
     @Test fun libraryImportExportActive() {
         val lib = PresetLibrary(tmp.newFolder("presets"))
-        assertEquals(listOf("default"), lib.sets().map { it.id })
+        assertEquals(listOf("default", "trong-sang", "da-dep-the"), lib.sets().map { it.id })
         val bytes = file("preset_pc.netanh.json").readBytes()
         val (a, _) = lib.import(bytes)
         val (b, _) = lib.import(bytes) // nạp lại: mã mới, tên thêm (2)
         assertEquals("Bộ của PC (2)", b[0].name)
         assertTrue(a[0].id != b[0].id)
-        assertEquals(3, lib.sets().size)
+        assertEquals(5, lib.sets().size)
         lib.setActive(b[0].id)
         assertEquals("Bộ của PC (2)", lib.active().name)
         val edited = lib.save(lib.active().copy(styles = lib.active().styles + ("man" to FaceStyle(keep = 1.0))))

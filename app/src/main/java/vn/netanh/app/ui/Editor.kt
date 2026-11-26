@@ -105,6 +105,7 @@ import vn.netanh.core.Preset
 import vn.netanh.core.Settings
 import java.text.Normalizer
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -402,6 +403,7 @@ private fun SimpleBody(vm: EditorViewModel, onHex: () -> Unit) {
                 ToggleRow("Vá bụi, vết ố", s.repair > 0) { on -> vm.adjust { it.copy(repair = if (on) 1.0 else 0.0) } }
                 ToggleRow("Hồi màu phai", s.fade > 0) { on -> vm.adjust { it.copy(fade = if (on) 1.0 else 0.0) } }
                 ToggleRow("Xoay thẳng ảnh nằm ngang, ngược", s.autoRotate) { on -> vm.adjust { it.copy(autoRotate = on) } }
+                ToggleRow("Nâng màu sặc sỡ cho cảnh", s.sceneVivid > 0) { on -> vm.adjust { it.copy(sceneVivid = if (on) 1.0 else 0.0) } }
             }
             Note("Trên điện thoại chỉ vá được đốm nhỏ. Vết xước, nếp gãy: chọn mức 6 để máy tính vá.")
         }
@@ -415,7 +417,16 @@ private fun SimpleBody(vm: EditorViewModel, onHex: () -> Unit) {
             Link("Cài đặt") { vm.requestPair() }
         }
     }
+    StepHeader("+", "Tuỳ chọn thêm")
+    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 14.dp)) {
+        ToggleRow("Khử bóng loáng da", s.deshine > 0, enabled = !vm.busy) { on -> vm.setDeshine(if (on) DESHINE_DEFAULT else 0.0) }
+        DropRow("Tông màu", vm.lookChoices.firstOrNull { it.first == vm.lookId }?.second ?: "Không (giữ tông ảnh)",
+            vm.lookChoices, !vm.busy, false) { vm.chooseLook(it) }
+    }
 }
+
+/** Cường độ khử bóng da khi vừa bật (như DESHINE_DEFAULT bản PC). */
+const val DESHINE_DEFAULT = 0.6
 
 @Composable
 private fun StepHeader(n: String, title: String) {
@@ -581,16 +592,20 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
             Item("Phần AI trên mặt") { SliderRow("Phần AI trên mặt", s.faceAi, 0f..1f, pct(s.faceAi), s.faceAi != ref.faceAi, en, "cao: rõ hơn, ít giống gốc") { v -> vm.adjust { it.copy(faceAi = v) } } },
             Item("Trung thực AI") { SliderRow("Trung thực AI", s.fidelity, 0f..1f, pct(s.fidelity), s.fidelity != ref.fidelity, en, "khi gửi máy tính") { v -> vm.adjust { it.copy(fidelity = v) } } },
             Item("Giữ dáng, màu môi gốc") { ToggleRow("Giữ dáng, màu môi gốc", s.keepLips, s.keepLips != ref.keepLips, en) { on -> vm.adjust { it.copy(keepLips = on) } } },
+            Item("Khử bóng loáng da") { ToggleRow("Khử bóng loáng da", s.deshine > 0, (s.deshine > 0) != (ref.deshine > 0), en) { on -> vm.setDeshine(if (on) DESHINE_DEFAULT else 0.0) } },
+            Item("Mức khử bóng") { SliderRow("Mức khử bóng", s.deshine, 0f..1f, pct(s.deshine), s.deshine != ref.deshine, en && s.deshine > 0, "da dầu, vệt chói") { v -> vm.setDeshine(max(v, 0.01)) } },
             Item("Độ bóng da") { SliderRow("Độ bóng da", s.gloss, 0f..1f, pct(s.gloss), s.gloss != ref.gloss, en) { v -> vm.adjust { it.copy(gloss = v) } } },
             Item("Số mặt tối đa") { SliderRow("Số mặt tối đa", s.maxFaces.toDouble(), 1f..10f, "${s.maxFaces}", s.maxFaces != ref.maxFaces, en, steps = 8) { v -> vm.adjust { it.copy(maxFaces = v.roundToInt()) } } },
-        ), { c, r -> c.copy(subject = r.subject, faceAi = r.faceAi, fidelity = r.fidelity, keepLips = r.keepLips, gloss = r.gloss, maxFaces = r.maxFaces) }),
+        ), { c, r -> c.copy(subject = r.subject, faceAi = r.faceAi, fidelity = r.fidelity, keepLips = r.keepLips, gloss = r.gloss, maxFaces = r.maxFaces, deshine = r.deshine) }),
         Group("light", "Ánh sáng và tông", listOf(
             Item("Tự sửa sáng") { SliderRow("Tự sửa sáng", s.exposure, 0f..1f, pct(s.exposure), s.exposure != ref.exposure, en && !s.lowLight, "tối, chói, ngược sáng") { v -> vm.adjust { it.copy(exposure = v) } } },
             Item("Độ sáng") { SliderRow("Độ sáng", s.brightness, -1f..1f, (s.brightness * 100).roundToInt().let { if (it > 0) "+$it" else "$it" }, s.brightness != ref.brightness, en) { v -> vm.adjust { it.copy(brightness = v) } } },
             Item("Tương phản") { SliderRow("Tương phản", s.contrast, 0f..1f, pct(s.contrast), s.contrast != ref.contrast, en) { v -> vm.adjust { it.copy(contrast = v) } } },
             Item("Tươi sáng") { SliderRow("Tươi sáng", s.tone, 0f..1f, pct(s.tone), s.tone != ref.tone, en) { v -> vm.adjust { it.copy(tone = v) } } },
             Item("Làm sáng ảnh tối (Retinex)") { ToggleRow("Làm sáng ảnh tối (Retinex)", s.lowLight, s.lowLight != ref.lowLight, en) { on -> vm.adjust { it.copy(lowLight = on) } } },
-        ), { c, r -> c.copy(exposure = r.exposure, brightness = r.brightness, contrast = r.contrast, tone = r.tone, lowLight = r.lowLight) }),
+            Item("Tông mẫu") { DropRow("Tông mẫu", vm.lookChoices.firstOrNull { it.first == vm.lookId }?.second ?: "Không (giữ tông ảnh)", vm.lookChoices, en, s.look != ref.look) { vm.chooseLook(it) } },
+            Item("Độ mạnh tông mẫu") { SliderRow("Độ mạnh tông mẫu", s.lookAmount, 0f..1f, pct(s.lookAmount), s.lookAmount != ref.lookAmount, en && s.look != null, "trong sáng, ảnh thẻ") { v -> vm.setLookAmount(v) } },
+        ), { c, r -> c.copy(exposure = r.exposure, brightness = r.brightness, contrast = r.contrast, tone = r.tone, lowLight = r.lowLight, look = r.look, lookAmount = r.lookAmount) }),
         Group("color", "Màu sắc", listOf(
             Item("Máy chụp") {
                 Column {
@@ -614,9 +629,10 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
             Item("Vá bụi, vết ố") { SliderRow("Vá bụi, vết ố", s.repair, 0f..1f, pct(s.repair), s.repair != ref.repair, en) { v -> vm.adjust { it.copy(repair = v) } } },
             Item("Hồi màu phai") { SliderRow("Hồi màu phai", s.fade, 0f..1f, pct(s.fade), s.fade != ref.fade, en) { v -> vm.adjust { it.copy(fade = v) } } },
             Item("Tự xoay ảnh nằm ngang, ngược") { ToggleRow("Tự xoay ảnh nằm ngang, ngược", s.autoRotate, s.autoRotate != ref.autoRotate, en) { on -> vm.adjust { it.copy(autoRotate = on) } } },
+            Item("Nâng màu sặc sỡ cho cảnh") { ToggleRow("Nâng màu sặc sỡ cho cảnh", s.sceneVivid > 0, s.sceneVivid != ref.sceneVivid, en) { on -> vm.adjust { it.copy(sceneVivid = if (on) 1.0 else 0.0) } } },
             Item("") { Note("Trên điện thoại chỉ vá được đốm nhỏ. Vết xước, nếp gãy: chọn mức 6 để máy tính vá.") },
-        ), { c, r -> c.copy(repair = r.repair, fade = r.fade, autoRotate = r.autoRotate) },
-            switch = s.restoring, onSwitch = { on -> vm.adjust { it.copy(repair = if (on) 1.0 else 0.0, fade = if (on) 1.0 else 0.0, autoRotate = on) } }),
+        ), { c, r -> c.copy(repair = r.repair, fade = r.fade, autoRotate = r.autoRotate, sceneVivid = r.sceneVivid) },
+            switch = s.restoring, onSwitch = { on -> vm.adjust { it.copy(repair = if (on) 1.0 else 0.0, fade = if (on) 1.0 else 0.0, autoRotate = on, sceneVivid = if (on) it.sceneVivid else 0.0) } }),
         Group("bg", "Đổi nền", listOf(
             Item("Màu nền") { Column(Modifier.padding(vertical = 6.dp)) { Swatches(vm, onHex) } },
             Item("") { Note("Cho ảnh thẻ, phông trơn một màu. Nền nhiều vật thể thì giữ nguyên.") },
@@ -632,7 +648,7 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
                     SmallButton("Cài đặt") { vm.requestPair() }
                 }
             },
-            Item("") { Note("Gửi ảnh tới máy tính của bạn (mức 6). Gửi kèm máy chụp, phóng to, đối tượng, bộ preset, đổi nền, khôi phục. Máy tính không bật thì app tự làm trên điện thoại.") },
+            Item("") { Note("Gửi ảnh tới máy tính của bạn (mức 6). Gửi kèm máy chụp, phóng to, đối tượng, bộ preset, đổi nền, khôi phục, khử bóng da; tông mẫu áp trên điện thoại. Máy tính không bật thì app tự làm trên điện thoại.") },
         ), { c, _ -> c }, switch = vm.remoteOn, onSwitch = vm::setRemote),
         Group("save", "Lưu ảnh", buildList {
             add(Item("Định dạng") { SegRow("Định dạng", OutFormat.entries, { vm.format == it }, { it.label }) { vm.format = it } })

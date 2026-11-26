@@ -202,9 +202,9 @@ object Restore {
         return Mat(h, w, CvType.CV_8UC3).also { it.put(0, 0, b) }
     }
 
-    /** Cả chuỗi bản nhẹ: xoay → vá đốm → màu phai. Ghi các bước vào [notes]. */
+    /** Cả chuỗi bản nhẹ: xoay → vá đốm → màu phai (hoặc màu cảnh khi [vivid] > 0). Ghi các bước vào [notes]. */
     fun run(img: Mat, repair: Double, fade: Double, rotate: Boolean, det: FaceDetector?, notes: MutableList<String>,
-            check: () -> Unit = {}, say: (String) -> Unit = {}): Mat {
+            check: () -> Unit = {}, say: (String) -> Unit = {}, vivid: Double = 0.0, onScene: () -> Unit = {}): Mat {
         var cur = img
         fun swap(next: Mat) { if (next !== cur && cur !== img) cur.release(); cur = next }
         if (rotate && det != null) {
@@ -230,7 +230,15 @@ object Restore {
             m.release()
         }
         check()
-        if (fade > 0) {
+        var done = false
+        if (vivid > 0) { // ảnh cảnh: khôi phục màu kiểu cảnh thay cho hồi màu phai (Scene.vivid)
+            say("Đang phục hồi màu cảnh…")
+            val faces = runCatching { det?.detect(cur) }.getOrNull()?.map { it.landmarks }
+            val (f, note) = Scene.vivid(cur, vivid, faces)
+            if (note.startsWith("Cảnh")) { swap(f); done = true; onScene() }
+            if (note.isNotEmpty()) notes += note
+        }
+        if (fade > 0 && !done) {
             say("Đang phục hồi màu phai…")
             val (f, note) = Restore.fade(cur, fade)
             swap(f)

@@ -220,6 +220,7 @@ class RemoteClient(
             s.bgColor?.let { m["bg"] = vn.netanh.core.Backdrop.toHex(it.toIntArray()) }
             m["subject"] = s.subject
             if (stylesJson != null && s.subject != "off") m["styles"] = stylesJson
+            if (s.deshine > 0) m["deshine"] = "%.2f".format(java.util.Locale.ROOT, s.deshine.coerceIn(0.0, 1.0)) // máy tính PC 0.13+
             return m
         }
 

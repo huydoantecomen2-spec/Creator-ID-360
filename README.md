@@ -1,5 +1,16 @@
-# Beauty HDR Android: bản 0.8 (trên máy + máy chủ tuỳ chọn)
+# Beauty HDR Android: bản 0.10 (trên máy + máy chủ tuỳ chọn)
 
+
+## Mới trong 0.10: đưa tính năng PC 0.13–0.14.1 sang điện thoại (2026-11-26)
+
+| Tính năng | Ở đâu | Trên điện thoại | Khác bản PC |
+| --- | --- | --- | --- |
+| Khử bóng loáng da (`core/Deshine.kt`) | Đơn giản: Tuỳ chọn thêm; Chuyên sâu: Khuôn mặt (bật + mức, mặc định 60 %) | giống từng điểm ảnh bản PC khi cùng mặt nạ da; nút "Khử bóng" (matte) của preset đối tượng cộng thêm | mặt nạ da theo màu YCrCb trong elip mặt (PC: ParseNet) |
+| Tông mẫu Trong sáng, Da đẹp ảnh thẻ (`core/Look.kt`), kèm sửa loang màu 0.14.1 | Đơn giản: Tuỳ chọn thêm → Tông màu; Chuyên sâu: Ánh sáng và tông → Tông mẫu + Độ mạnh | giống từng điểm ảnh bản PC khi cùng mặt nạ; ảnh lớn hơn 1600 px tính ở 1600 px rồi cộng phần thay đổi | mặt nạ da, môi, tóc dựng từ 5 điểm mốc + màu; khi gửi máy tính, tông mẫu áp trên điện thoại lên ảnh trả về |
+| Nâng màu sặc sỡ cho cảnh ảnh cũ (`core/Scene.kt`) | Đơn giản: loại Ảnh cũ; Chuyên sâu: Khôi phục ảnh cũ | thay bước hồi màu phai khi bật; bỏ qua ảnh đen trắng, ảnh nền đồng màu; bước cuối sau làm nét | chỉ chạy trên điện thoại (máy chủ PC chưa nhận tuỳ chọn này) |
+| File preset định dạng 3 | Bộ preset | đọc/ghi nút matte và tông mẫu "look" của bộ; có sẵn 3 bộ: Mặc định, Trong sáng (ảnh thẻ), Da đẹp ảnh thẻ | như PC 0.14 |
+
+Ảnh mẫu test: `tools/make_fixtures_0_10.py <mã PC 0.14.1 + patch cảnh> <ảnh cảnh>`. 85 test lõi (82 qua, 3 bỏ qua như trước).
 
 ## Mới trong 0.9: giao diện hai chế độ (theo demo huy duyệt 2026-11-25)
 

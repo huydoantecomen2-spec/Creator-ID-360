@@ -77,9 +77,10 @@ class Enhancer(
             notes += "Ảnh lớn hơn $maxInputSide px nên đã thu nhỏ trước khi xử lý"
         }
         cancel.check()
+        var sceneDone = false
         if (settings.restoring) {
             val r = try { Restore.run(img, settings.repair, settings.fade, settings.autoRotate, faceDetector, notes,
-                cancel::check, say) } catch (e: Throwable) { if (img !== input) img.release(); throw e }
+                cancel::check, say, settings.sceneVivid) { sceneDone = true } } catch (e: Throwable) { if (img !== input) img.release(); throw e }
             if (r !== img && img !== input) img.release()
             img = r
         }
@@ -165,6 +166,47 @@ class Enhancer(
             res = t
             if (note.isNotEmpty()) notes += note
         }
+        // khử bóng da, tông mẫu (sau tông tươi sáng, đo màu da trên ảnh đã sáng), bước cuối màu cảnh; trước đổi nền
+        if (s.deshine > 0 || (s.look != null && s.lookAmount > 0)) {
+            val k = res.cols().toDouble() / baseCols
+            val sel = selectFaces(faces.map { it.copy() }, s.maxFaces).filter { it.ok && it.width >= Thresholds.MIN_FACE_PX }
+            val lms = sel.map { f -> Array(5) { j -> doubleArrayOf(f.landmarks[j][0] * k, f.landmarks[j][1] * k) } }
+            if (s.deshine > 0 && sel.isNotEmpty()) {
+                cancel.check()
+                say("Đang khử bóng da…")
+                val amounts = sel.map { f ->
+                    val st = styled.minByOrNull { (g, _) -> dist2(g.box, f.box) }?.takeIf { (g, _) ->
+                        dist2(g.box, f.box) < (0.5 * f.width).let { it * it } }?.second
+                    (s.deshine + (st?.matte ?: 0.0)).coerceIn(0.0, 1.0)
+                }
+                try {
+                    val (n, frac) = Deshine.applyToImage(res, lms, sel.map { it.width * k }, amounts, cancel::check)
+                    if (n > 0) notes += "Khử bóng da $n khuôn mặt (vùng bóng ~${Math.round(frac * 100)} % da mặt)"
+                } catch (e: CancelledException) { res.release(); throw e } catch (e: Exception) {
+                    notes += "Không khử bóng được (${e.javaClass.simpleName})"
+                }
+            }
+            val lk = s.look
+            if (lk != null && s.lookAmount > 0) {
+                cancel.check()
+                say("Đang áp tông mẫu…")
+                try {
+                    val (t, note) = LookTone.applyToImage(res, lms, lk, s.lookAmount)
+                    if (t !== res) res.release()
+                    res = t
+                    if (note.isNotEmpty()) notes += note
+                } catch (e: Exception) { // không để lỗi tông mẫu làm mất cả kết quả
+                    notes += "Không áp được tông mẫu (${e.javaClass.simpleName})"
+                }
+            }
+        }
+        if (sceneDone && s.sceneVivid > 0) {
+            cancel.check()
+            say("Đang hoàn thiện màu cảnh…")
+            val f = Scene.finish(res, s.sceneVivid)
+            if (f !== res) res.release()
+            res = f
+        }
         s.bgColor?.let { c ->
             cancel.check()
             say("Đang đổi màu nền…")
@@ -176,6 +218,20 @@ class Enhancer(
             notes += note
         }
         return res to Report(mode, scale, res.cols(), res.rows(), System.currentTimeMillis() - t0, notes)
+    }
+
+    /**
+     * Tông mẫu trên ảnh đã xong (ảnh máy tính trả về: máy chủ PC chưa nhận tông mẫu): dò mặt trên [img] rồi áp
+     * [Settings.look]. Trả ảnh mới hoặc chính [img].
+     */
+    fun localLook(img: Mat, s: Settings, notes: MutableList<String>): Mat {
+        val lk = s.look ?: return img
+        if (s.lookAmount <= 0) return img
+        val faces = runCatching { faceDetector?.detect(img) }.getOrNull().orEmpty()
+        val sel = selectFaces(faces, s.maxFaces).filter { it.ok && it.width >= Thresholds.MIN_FACE_PX }
+        val (t, note) = LookTone.applyToImage(img, sel.map { it.landmarks }, lk, s.lookAmount)
+        if (note.isNotEmpty()) notes += "$note (trên điện thoại)"
+        return t
     }
 
     /**

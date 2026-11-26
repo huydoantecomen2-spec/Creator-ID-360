@@ -36,9 +36,11 @@ data class FaceStyle(
     val glow: Double = 0.0,
     val bright: Double = 0.0,
     val warm: Double = 0.0,
+    /** Khử bóng da −1..1: cộng vào thanh Khử bóng chung, chỉ có tác dụng khi bật Khử bóng da (định dạng file 2). */
+    val matte: Double = 0.0,
 ) {
     fun get(k: String): Double = when (k) {
-        "keep" -> keep; "detail" -> detail; "smooth" -> smooth; "glow" -> glow; "bright" -> bright; "warm" -> warm
+        "keep" -> keep; "detail" -> detail; "smooth" -> smooth; "glow" -> glow; "bright" -> bright; "warm" -> warm; "matte" -> matte
         else -> 0.0
     }
 
@@ -47,7 +49,7 @@ data class FaceStyle(
         val x = v.coerceIn(r.first, r.second)
         return when (k) {
             "keep" -> copy(keep = x); "detail" -> copy(detail = x); "smooth" -> copy(smooth = x)
-            "glow" -> copy(glow = x); "bright" -> copy(bright = x); else -> copy(warm = x)
+            "glow" -> copy(glow = x); "bright" -> copy(bright = x); "matte" -> copy(matte = x); else -> copy(warm = x)
         }
     }
 
@@ -75,25 +77,28 @@ data class PresetSet(
     val id: String = "",
     val created: String = "",
     val builtin: Boolean = false,
+    /** Tông mẫu kèm bộ ([LookTone]); null = bộ không có tông mẫu. */
+    val look: Look? = null,
 ) {
     fun style(subject: String): FaceStyle = styles[subject] ?: styles["adult"] ?: FaceStyle()
 
-    fun toMap(): Map<String, Any?> = linkedMapOf(
+    fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>(
         "id" to id, "name" to name, "author" to author, "note" to note, "created" to created,
         "styles" to LinkedHashMap<String, Any?>().also { m ->
             FaceStyles.SUBJECT_KEYS.forEach { k -> styles[k]?.let { m[k] = it.toMap() } }
         },
-    )
+    ).also { m -> look?.let { m["look"] = it.toMap() } }
 
     fun copyAs(name: String): PresetSet = PresetSet(name.take(FaceStyles.MAX_NAME), styles, author, note,
-        FaceStyles.newId(), FaceStyles.today(), false)
+        FaceStyles.newId(), FaceStyles.today(), false, look)
 }
 
 class PresetError(msg: String) : IllegalArgumentException(msg)
 
 object FaceStyles {
     const val FORMAT = "net-anh-preset-set"
-    const val VERSION = 1
+    /** 2: thêm nút matte (khử bóng da); 3: bộ có thể kèm tông mẫu "look". Đọc được file 1, 2 (như bản PC 0.14). */
+    const val VERSION = 3
     const val EXT = ".netanh.json"
     const val MAX_FILE_BYTES = 512 * 1024
     const val MAX_SETS = 50
@@ -102,18 +107,18 @@ object FaceStyles {
     val SUBJECT_KEYS = listOf("child", "man", "woman", "elder", "adult")
     val SUBJECTS = linkedMapOf("child" to "Trẻ em", "man" to "Nam", "woman" to "Nữ", "elder" to "Người lớn tuổi",
         "adult" to "Người lớn")
-    val KNOBS = listOf("keep", "detail", "smooth", "glow", "bright", "warm")
+    val KNOBS = listOf("keep", "detail", "smooth", "glow", "bright", "warm", "matte")
     val RANGES = mapOf("keep" to (0.0 to 1.0), "detail" to (-1.0 to 1.0), "smooth" to (0.0 to 1.0),
-        "glow" to (0.0 to 1.0), "bright" to (0.0 to 1.0), "warm" to (-1.0 to 1.0))
+        "glow" to (0.0 to 1.0), "bright" to (0.0 to 1.0), "warm" to (-1.0 to 1.0), "matte" to (-1.0 to 1.0))
     val KNOB_NAMES = mapOf("keep" to "Giữ nét thật", "detail" to "Ngũ quan", "smooth" to "Mịn da", "glow" to "Bóng da",
-        "bright" to "Sáng da", "warm" to "Hồng hào")
+        "bright" to "Sáng da", "warm" to "Hồng hào", "matte" to "Khử bóng")
 
     /** Bộ mặc định, giống hệt bản PC (facestyle.DEFAULT_SET). */
     val DEFAULT_SET = PresetSet(
         "Mặc định (Nét Ảnh)",
         linkedMapOf(
-            "child" to FaceStyle(keep = 0.3, detail = 0.0, smooth = 0.35, glow = 0.1, bright = 0.2, warm = 0.2),
-            "man" to FaceStyle(keep = 0.0, detail = 0.2, smooth = 0.1, glow = 0.0, bright = 0.1, warm = 0.0),
+            "child" to FaceStyle(keep = 0.3, detail = 0.0, smooth = 0.35, glow = 0.1, bright = 0.2, warm = 0.2, matte = -0.2),
+            "man" to FaceStyle(keep = 0.0, detail = 0.2, smooth = 0.1, glow = 0.0, bright = 0.1, warm = 0.0, matte = 0.1),
             "woman" to FaceStyle(keep = 0.0, detail = 0.3, smooth = 0.45, glow = 0.3, bright = 0.25, warm = 0.2),
             "elder" to FaceStyle(keep = 0.35, detail = 0.3, smooth = 0.0, glow = 0.0, bright = 0.15, warm = 0.1),
             "adult" to FaceStyle(keep = 0.0, detail = 0.2, smooth = 0.25, glow = 0.1, bright = 0.15, warm = 0.1),
@@ -121,6 +126,33 @@ object FaceStyles {
         author = "Nét Ảnh", note = "Bộ preset có sẵn, đo trên ảnh mặt theo nhóm tuổi và giới tính.", id = "default",
         created = "2026-11-25", builtin = true,
     )
+
+    /** Bộ "Trong sáng (ảnh thẻ)" bản PC 0.14: kiểu mặt như bộ mặc định, kèm tông mẫu Trong sáng. */
+    val TRONG_SANG_SET = PresetSet(
+        "Trong sáng (ảnh thẻ)",
+        LinkedHashMap(DEFAULT_SET.styles).also {
+            it["woman"] = FaceStyle(keep = 0.0, detail = 0.3, smooth = 0.55, glow = 0.3, bright = 0.3, warm = 0.0, matte = 0.2)
+            it["child"] = FaceStyle(keep = 0.3, detail = 0.0, smooth = 0.4, glow = 0.1, bright = 0.25, warm = 0.1, matte = -0.1)
+            it["adult"] = FaceStyle(keep = 0.0, detail = 0.2, smooth = 0.3, glow = 0.1, bright = 0.2, warm = 0.0, matte = 0.1)
+        },
+        author = "Beauty HDR", note = "Da sáng, trong, ít vàng đỏ; môi tươi; tóc đen; nền phẳng sạch. Kèm tông mẫu Trong sáng.",
+        id = "trong-sang", created = "2026-11-25", builtin = true, look = LookTone.LOOKS.getValue("trong_sang"),
+    )
+
+    /** Bộ "Da đẹp ảnh thẻ" bản PC 0.14: như Trong sáng, kèm tông Da đẹp ảnh thẻ (sạch mụn, đốm, đều màu). */
+    val DA_DEP_THE_SET = PresetSet(
+        "Da đẹp ảnh thẻ",
+        LinkedHashMap(TRONG_SANG_SET.styles).also {
+            it["woman"] = FaceStyle(keep = 0.0, detail = 0.3, smooth = 0.65, glow = 0.2, bright = 0.3, warm = 0.0, matte = 0.3)
+            it["man"] = FaceStyle(keep = 0.0, detail = 0.25, smooth = 0.35, glow = 0.0, bright = 0.15, warm = 0.0, matte = 0.2)
+            it["adult"] = FaceStyle(keep = 0.0, detail = 0.2, smooth = 0.45, glow = 0.1, bright = 0.2, warm = 0.0, matte = 0.2)
+        },
+        author = "Beauty HDR", note = "Da sạch như ảnh thẻ mẫu: bớt mụn, đốm sạm, vết đỏ; đều màu, giữ vân da. Kèm tông mẫu Da đẹp ảnh thẻ.",
+        id = "da-dep-the", created = "2026-11-25", builtin = true, look = LookTone.LOOKS.getValue("da_dep_the"),
+    )
+
+    val BUILTIN_SETS = listOf(DEFAULT_SET, TRONG_SANG_SET, DA_DEP_THE_SET)
+    val BUILTIN_IDS = BUILTIN_SETS.map { it.id }.toSet()
 
     fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(12)
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
@@ -171,7 +203,12 @@ object FaceStyles {
         if (styles.isEmpty()) throw PresetError("bộ \"$name\" không có kiểu mặt hợp lệ")
         val sid = (d["id"] as? String)?.takeIf { ID_RE.matches(it) } ?: newId()
         val created = (d["created"] as? String)?.takeIf { DATE_RE.matches(it) } ?: today()
-        return PresetSet(name, styles, cleanText(d["author"], MAX_NAME), cleanText(d["note"], 300), sid, created, false)
+        var look: Look? = null
+        val lv = d["look"]
+        if (lv != null) {
+            if (lv is Map<*, *>) look = LookTone.fromMap(lv, warn) else warn += "$name: tông mẫu không đúng dạng, bỏ qua"
+        }
+        return PresetSet(name, styles, cleanText(d["author"], MAX_NAME), cleanText(d["note"], 300), sid, created, false, look)
     }
 
     /** Đọc nội dung file chia sẻ → (các bộ preset, cảnh báo). Sai định dạng thì [PresetError]. */
@@ -370,7 +407,7 @@ class PresetLibrary(val root: File) {
     private val idRe = Regex("[A-Za-z0-9_-]{1,40}")
 
     fun sets(): List<PresetSet> {
-        val out = mutableListOf(FaceStyles.DEFAULT_SET)
+        val out = FaceStyles.BUILTIN_SETS.toMutableList()
         root.listFiles { f -> f.name.endsWith(FaceStyles.EXT) }?.sortedBy { it.name }?.forEach { f ->
             try {
                 if (f.length() > FaceStyles.MAX_FILE_BYTES) return@forEach
@@ -394,7 +431,7 @@ class PresetLibrary(val root: File) {
     }
 
     fun delete(id: String) {
-        if (id == FaceStyles.DEFAULT_SET.id) throw PresetError("không xoá được bộ mặc định")
+        if (id in FaceStyles.BUILTIN_IDS) throw PresetError("không xoá được bộ có sẵn")
         path(id).delete()
         if (activeId() == id) setActive(FaceStyles.DEFAULT_SET.id)
     }
@@ -407,7 +444,7 @@ class PresetLibrary(val root: File) {
         val names = have.map { it.name }.toMutableSet()
         val saved = got.map { s0 ->
             var s = s0
-            if (s.id in ids || s.id == FaceStyles.DEFAULT_SET.id) s = s.copy(id = FaceStyles.newId())
+            if (s.id in ids || s.id in FaceStyles.BUILTIN_IDS) s = s.copy(id = FaceStyles.newId())
             var n = 2
             val base = s.name
             while (s.name in names) { s = s.copy(name = "$base ($n)".take(FaceStyles.MAX_NAME)); n++ }
@@ -426,10 +463,13 @@ class PresetLibrary(val root: File) {
 
     fun activeId(): String {
         val id = runCatching { File(root, "active.txt").readText().trim() }.getOrDefault(FaceStyles.DEFAULT_SET.id)
-        return if (id == FaceStyles.DEFAULT_SET.id || path(id).exists()) id else FaceStyles.DEFAULT_SET.id
+        return if (id in FaceStyles.BUILTIN_IDS || path(id).exists()) id else FaceStyles.DEFAULT_SET.id
     }
 
     fun setActive(id: String) = File(root, "active.txt").writeText(id)
 
     fun active(): PresetSet = get(activeId())
+
+    /** Các bộ có tông mẫu (để chọn ở ô Tông màu). */
+    fun looks(): List<PresetSet> = sets().filter { it.look != null }
 }

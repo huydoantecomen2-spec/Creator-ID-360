@@ -69,8 +69,21 @@ data class Settings(
     val repair: Double = 0.0,
     val fade: Double = 0.0,
     val autoRotate: Boolean = false,
+    /**
+     * Khử bóng loáng da 0..1 ([Deshine], như bản PC 0.13): giảm vệt sáng chói do da dầu ở trán, mũi, má, giữ vân da và
+     * khối mặt. 0 = tắt (mặc định). Cộng thêm nút "Khử bóng" (matte) của kiểu mặt theo đối tượng.
+     */
+    val deshine: Double = 0.0,
+    /** Tông mẫu ([LookTone], như bản PC 0.14): Trong sáng, Da đẹp ảnh thẻ, hoặc tông của bộ preset; null = tắt. */
+    val look: Look? = null,
+    val lookAmount: Double = 1.0,
+    /**
+     * Ảnh cũ chụp cảnh (không phải ảnh thẻ nền đồng màu, không phải đen trắng): 0..1 nâng tông sặc sỡ ([Scene], bản PC
+     * 0.14.1 patch cảnh). Chạy cùng bước khôi phục ảnh cũ, thay bước hồi màu phai. 0 = tắt.
+     */
+    val sceneVivid: Double = 0.0,
 ) {
-    val restoring: Boolean get() = repair > 0 || fade > 0 || autoRotate
+    val restoring: Boolean get() = repair > 0 || fade > 0 || autoRotate || sceneVivid > 0
     val unsharpAmount: Double get() = 1.5 * sharpness
     val nlmH: Double? get() = if (denoise < 0) null else 1.2 * denoise
     val claheClip: Double get() = 3.0 * contrast

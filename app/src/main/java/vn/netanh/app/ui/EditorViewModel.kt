@@ -296,6 +296,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun keepChoices(base: Settings, p: Preset): Settings = base.copy(
         phone = settings.phone, wb = if (p == Preset.RESTORE) 0.0 else settings.wb, skinTone = settings.skinTone,
         subject = settings.subject, bgColor = settings.bgColor, keepLips = settings.keepLips,
+        deshine = settings.deshine, look = settings.look, lookAmount = settings.lookAmount,
     )
 
     /** Chọn máy chụp ("auto" = theo EXIF): đặt lại cân bằng trắng và sửa da về mức của hãng. */
@@ -372,14 +373,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = RemoteClient(remotePrefs.address, remotePrefs.token)
         val extra = RemoteClient.extraParams(s, FaceStyles.stylesJson(activeSet))
         // máy tính bản cũ (trước PC 0.10.1) bỏ qua khôi phục ảnh cũ, đổi nền, preset đối tượng: báo cho người dùng
-        val old = runCatching { c.info() }.getOrNull()?.let { i -> i.features.isEmpty() } ?: false
-        val missing = if (old) listOfNotNull(
+        val feats = runCatching { c.info() }.getOrNull()?.features
+        val old = feats?.isEmpty() ?: false
+        val missing = (if (old) listOfNotNull(
             "khôi phục ảnh cũ".takeIf { s.restoring }, "đổi nền".takeIf { s.bgColor != null },
-            "preset đối tượng".takeIf { s.subject != "off" }) else emptyList()
+            "preset đối tượng".takeIf { s.subject != "off" }) else emptyList()) +
+            listOfNotNull("khử bóng da".takeIf { s.deshine > 0 && feats != null && "deshine" !in feats })
         val res = c.enhance(bytes, level = level, phone = s.phone, upscale = s.upscale, maxSide = ImageIo.MAX_REMOTE_SIDE,
             extra = extra, cancel = t) { msg -> viewModelScope.launch { progress = msg } }
-        val bmp = BitmapFactory.decodeByteArray(res.jpeg, 0, res.jpeg.size)
+        var bmp = BitmapFactory.decodeByteArray(res.jpeg, 0, res.jpeg.size)
             ?: throw RemoteClient.RemoteError(RemoteClient.Kind.SERVER, "ảnh máy chủ trả về bị hỏng")
+        // tông mẫu: máy chủ PC chưa nhận tham số này, nên áp trên điện thoại lên ảnh máy tính trả về
+        val lookNotes = mutableListOf<String>()
+        if (s.look != null && s.lookAmount > 0) {
+            withContext(Dispatchers.Main) { progress = "Đang áp tông mẫu…" }
+            runCatching {
+                val m = ImageIo.toMat(bmp)
+                val t = enhancer.localLook(m, s, lookNotes)
+                if (t !== m) { bmp = ImageIo.toBitmap(t); t.release() }
+                m.release()
+            }.onFailure { lookNotes += "Không áp được tông mẫu (${it.javaClass.simpleName})" }
+        }
         val mode = when (res.mode) {
             "portrait" -> Mode.PORTRAIT; "old" -> Mode.OLD; "upscale" -> Mode.UPSCALE; "manual" -> Mode.MANUAL
             else -> Mode.QUICK
@@ -387,9 +401,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val lv = res.report["level"]?.toString()?.removeSuffix(".0") ?: level
         val note = "Máy tính ${res.server.ifEmpty { remotePrefs.serverName }} (${res.device}), mức $lv"
         val warn = if (missing.isEmpty()) emptyList() else listOf("Máy tính đang chạy Beauty HDR bản cũ nên chưa làm " +
-            missing.joinToString(", ") + ": hãy cập nhật bản PC 0.10.1 trở lên")
+            missing.joinToString(", ") + ": hãy cập nhật bản PC mới nhất")
         val rep = Report(mode, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, (res.seconds * 1000).toLong(),
-            listOf(note) + warn + res.notes)
+            listOf(note) + warn + res.notes + lookNotes +
+                listOfNotNull("Nâng màu cảnh chỉ có khi làm trên điện thoại (máy tính chưa nhận tuỳ chọn này)".takeIf { s.sceneVivid > 0 }))
         withContext(Dispatchers.Main) { remoteStatus = "Đã kết nối ${remotePrefs.serverName}" }
         Result(bmp, rep, s, p)
     }
@@ -487,6 +502,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun reloadSets() { presetSets = library.sets(); activeSet = library.active() }
 
     fun chooseSubject(key: String) { settings = settings.copy(subject = key) }
+
+    // ----- tuỳ chọn thêm (như bản PC 0.13–0.14): khử bóng da, tông mẫu; giữ qua đổi preset, loại ảnh, mức
+
+    /** Tông mẫu chọn được: Không + các bộ preset có tông mẫu (Trong sáng, Da đẹp ảnh thẻ, bộ người dùng nạp). */
+    val lookChoices: List<Pair<String, String>> get() = listOf("" to "Không (giữ tông ảnh)") +
+        presetSets.filter { it.look != null }.map { st -> st.id to (if (st.builtin) st.look!!.name else "${st.look!!.name} (${st.name})") }
+
+    val lookId: String get() = settings.look?.let { l -> presetSets.firstOrNull { it.look?.sameAs(l) == true }?.id } ?: ""
+
+    fun chooseLook(id: String) {
+        val lk = presetSets.firstOrNull { it.id == id }?.look
+        settings = settings.copy(look = lk, lookAmount = if (lk == null) 1.0 else settings.lookAmount)
+    }
+
+    fun setLookAmount(v: Double) { settings = settings.copy(lookAmount = v.coerceIn(0.0, 1.0)) }
+
+    fun setDeshine(v: Double) { settings = settings.copy(deshine = v.coerceIn(0.0, 1.0)) }
 
     fun chooseSet(id: String) { library.setActive(id); reloadSets() }
 

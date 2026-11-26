@@ -98,7 +98,7 @@ object Backdrop {
 
     private fun box(src: Mat, r: Int): Mat = Mat().also { Imgproc.boxFilter(src, it, -1, Size(2.0 * r + 1, 2.0 * r + 1)) }
 
-    private fun guided(guide: Mat, src: Mat, r: Int, eps: Double): Mat {
+    internal fun guided(guide: Mat, src: Mat, r: Int, eps: Double): Mat {
         val mg = box(guide, r); val ms = box(src, r)
         val gs = Mat(); Core.multiply(guide, src, gs); val cov = box(gs, r); gs.release()
         val t = Mat(); Core.multiply(mg, ms, t); Core.subtract(cov, t, cov)
