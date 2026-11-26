@@ -205,10 +205,10 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
                 if (hasImage) {
                     Row(Modifier.fillMaxWidth().height(44.dp).draggable(drag, Orientation.Vertical, onDragStopped = { v -> settle(v) })
                         .padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ModeTab("Đơn giản", !vm.proMode) { vm.setPro(false); if (snap == Snap.PEEK) { snap = Snap.HALF; scope.launch { anim.animateTo(halfPx) } } }
-                        ModeTab("Chuyên sâu", vm.proMode) { vm.setPro(true); if (snap == Snap.PEEK) { snap = Snap.HALF; scope.launch { anim.animateTo(halfPx) } } }
-                        Spacer(Modifier.weight(1f))
-                        Text(usingText(vm), color = C.fg2, fontSize = 12.sp, maxLines = 1)
+                        // hai tab chia đôi hàng: vạch dưới tab đang chọn (fillMaxWidth) không được kéo tab ra hết chiều ngang
+                        // làm mất tab kia (lỗi 0.9–0.10.0 trên máy cỡ chữ lớn); "Trên máy / máy tính" đã có ở chân bảng
+                        ModeTab("Đơn giản", !vm.proMode, Modifier.weight(1f)) { vm.setPro(false); if (snap == Snap.PEEK) { snap = Snap.HALF; scope.launch { anim.animateTo(halfPx) } } }
+                        ModeTab("Chuyên sâu", vm.proMode, Modifier.weight(1f)) { vm.setPro(true); if (snap == Snap.PEEK) { snap = Snap.HALF; scope.launch { anim.animateTo(halfPx) } } }
                     }
                     HorizontalDivider(color = C.line)
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -283,9 +283,10 @@ private fun EmptyState(busy: Boolean, progress: String) {
 }
 
 @Composable
-private fun ModeTab(text: String, on: Boolean, onClick: () -> Unit) {
-    Box(Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (on) C.fgHi else Color(0xFF9A9A9A), fontSize = 15.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+private fun ModeTab(text: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = if (on) C.fgHi else Color(0xFF9A9A9A), fontSize = 15.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (on) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(C.fgHi))
     }
 }
