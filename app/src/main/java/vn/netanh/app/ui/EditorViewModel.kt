@@ -240,7 +240,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun useSuggestion() { chooseLevel(auto = true); chooseKind(Kind.AUTO) }
 
     fun chooseLevel(auto: Boolean, l: Int = level) {
-        if (apiOn) setApiOn(false) // chọn mức nét = quay về Trên máy / Máy chủ GPU
+        if (apiOn) updateApiOn(false) // chọn mức nét = quay về Trên máy / Máy chủ GPU
         if (!auto && l == Levels.REMOTE && !remoteOn) prevLevel = level to levelAuto
         levelAuto = auto
         level = if (auto) autoLevel else l.coerceIn(1, Levels.REMOTE)
@@ -459,15 +459,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val source: Source get() = when { remoteOn -> Source.SERVER; apiOn -> Source.API; else -> Source.LOCAL }
 
-    private fun setApiOn(on: Boolean) { apiOn = on; apiPrefs.apiOn = on }
+    private fun updateApiOn(on: Boolean) { apiOn = on; apiPrefs.apiOn = on }
 
     fun chooseSource(s: Source) {
         when (s) {
-            Source.LOCAL -> { setApiOn(false); if (remoteOn) setRemote(false) }
-            Source.SERVER -> { setApiOn(false); if (!remoteOn) setRemote(true) }
+            Source.LOCAL -> { updateApiOn(false); if (remoteOn) setRemote(false) }
+            Source.SERVER -> { updateApiOn(false); if (!remoteOn) setRemote(true) }
             Source.API -> {
                 if (remoteOn) setRemote(false)
-                setApiOn(true)
+                updateApiOn(true)
                 if (apiEngines.isEmpty()) askApiKeys = true
             }
         }
@@ -484,7 +484,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (provider == ExternalApi.REPLICATE && model != null) apiPrefs.replicateModel = model
         apiEngines = ExternalApi.engines(apiPrefs.config())
         if (apiEngines.none { it.id == apiEngineId }) chooseEngine(apiEngines.firstOrNull()?.id.orEmpty())
-        if (apiOn && apiEngines.isEmpty()) setApiOn(false)
+        if (apiOn && apiEngines.isEmpty()) updateApiOn(false)
     }
 
     fun consentAnswer(agree: Boolean, remember: Boolean) {
