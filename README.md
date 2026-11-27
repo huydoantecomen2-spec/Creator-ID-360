@@ -1,6 +1,10 @@
 # Beauty HDR Android: bản 0.10 (trên máy + máy chủ tuỳ chọn)
 
 
+## Sửa lỗi 0.11.1: "ria" trên môi trên (2026-11-27)
+
+Ảnh thẻ nữ (4981), Đơn giản, mức 4: kết quả có bóng đậm như ria trên môi trên, ảnh gốc không có. Dựng lại bằng model thật trên JVM: ảnh sau Real-ESRGAN còn sạch, "ria" hiện ra ở bước giữ môi gốc (`keepLipsAt`): vùng elip quanh môi quá cao (nửa cao 0,42 độ rộng miệng, phủ cả da giữa mũi và môi) và unsharp 1,8 làm bóng mờ, lông tơ nhạt ở đó thành vệt đậm. Sửa: nửa cao 0,26, nửa rộng 0,62, unsharp 1,5. Bản PC dùng mặt nạ phân vùng môi thật nên không có lỗi này (chỉ Android dùng elip xấp xỉ). Kiểm bằng ảnh trên máy chủ, chưa kiểm trên điện thoại.
+
 ## Mới trong 0.11: Nguồn xử lý, API ngoài, xử lý thư mục (theo bản PC 0.16.0, 2026-11-27)
 
 - **Nguồn xử lý** (Đơn giản: bước 2; Chuyên sâu: nhóm "Nguồn xử lý"): *Trên máy* (như trước), *Máy chủ GPU* (= mức 6, máy tính hoặc GPU thuê), *API ngoài*.
