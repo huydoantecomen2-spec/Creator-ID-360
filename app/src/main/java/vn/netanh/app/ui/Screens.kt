@@ -247,7 +247,8 @@ internal fun RemoteSetupDialog(vm: EditorViewModel, onClose: () -> Unit) {
 internal fun ApiKeysDialog(vm: EditorViewModel, onClose: () -> Unit) {
     var prov by remember { mutableStateOf(ExternalApi.PROVIDERS.first().first) }
     var key by remember(prov) { mutableStateOf("") }
-    var model by remember(prov) { mutableStateOf(vm.replicateModel) }
+    var model by remember(prov) { mutableStateOf(if (prov == ExternalApi.CLOUDFLARE) vm.cloudflareModel else vm.replicateModel) }
+    var account by remember(prov) { mutableStateOf(vm.cloudflareAccount) }
     var menu by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val (_, name, link) = ExternalApi.PROVIDERS.first { it.first == prov }
@@ -274,14 +275,19 @@ internal fun ApiKeysDialog(vm: EditorViewModel, onClose: () -> Unit) {
                 if (prov == ExternalApi.REPLICATE)
                     OutlinedTextField(model, { model = it.trim() }, label = { Text("Model (owner/name[:version])") }, singleLine = true,
                         placeholder = { Text("nightmareai/real-esrgan") }, modifier = Modifier.fillMaxWidth())
+                if (prov == ExternalApi.CLOUDFLARE) {
+                    OutlinedTextField(account, { account = it.trim() }, label = { Text("Account ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(model, { model = it.trim() }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
                 TextButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }) { Text("Tạo khoá API trên trang của dịch vụ") }
                 Text("Sẵn dùng: " + (vm.apiEngines.joinToString { it.label }.ifEmpty { "chưa có dịch vụ nào có khoá" }), style = MaterialTheme.typography.bodySmall)
                 if (saved.isNotEmpty()) TextButton(onClick = { vm.saveApiKey(prov, "") }) { Text("Xoá khoá $name") }
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.saveApiKey(prov, key.ifEmpty { null }, if (prov == ExternalApi.REPLICATE) model else null); key = "" },
-                enabled = key.isNotEmpty() || (prov == ExternalApi.REPLICATE && model != vm.replicateModel)) { Text("Lưu") }
+            TextButton(onClick = { vm.saveApiKey(prov, key.ifEmpty { null }, if (prov == ExternalApi.REPLICATE || prov == ExternalApi.CLOUDFLARE) model else null, if (prov == ExternalApi.CLOUDFLARE) account else null); key = "" },
+                enabled = key.isNotEmpty() || (prov == ExternalApi.REPLICATE && model != vm.replicateModel) ||
+                    (prov == ExternalApi.CLOUDFLARE && (model != vm.cloudflareModel || account != vm.cloudflareAccount))) { Text("Lưu") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Đóng") } },
     )

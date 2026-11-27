@@ -143,4 +143,21 @@ class ExternalApiTest {
         assertEquals(listOf("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
             "https://api.openai.com/v1/images/edits", "https://api.x.ai/v1/images/edits"), seen.map { it.first })
     }
+
+    @Test fun cloudflareImg2imgJson() {
+        val cfg = ExternalApi.Config(mapOf("cloudflare" to "CK"), cloudflareAccount = "abc123")
+        val e = ExternalApi.engines(cfg).first { it.id == "cloudflare-flux" }
+        assertEquals(listOf("cloudflare-flux"), ExternalApi.engines(ExternalApi.Config(mapOf("cloudflare" to "CK"), cloudflareAccount = "abc123")).map { it.id })
+        assertTrue(ExternalApi.engines(ExternalApi.Config(mapOf("cloudflare" to "CK"))).isEmpty())
+        var sent = ""
+        val out = ExternalApi.run(e, cfg, byteArrayOf(9), "image/png", http = ExternalApi.Http { m, u, h, b, _ ->
+            sent = u + "|" + h["Authorization"] + "|" + b!!.toString(Charsets.UTF_8)
+            Resp(200, mapOf("Content-Type" to "image/png"), byteArrayOf(5, 6))
+        })
+        assertEquals(listOf<Byte>(5, 6), out.toList())
+        assertTrue(sent.startsWith("https://api.cloudflare.com/client/v4/accounts/abc123/ai/run/@cf/runwayml/stable-diffusion-v1-5-img2img|Bearer CK|"))
+        assertTrue("\"strength\"" in sent && "image_b64" in sent && "num_steps" in sent)
+        val p = ExternalApi.plan("cloudflare-flux", 4000, 3000)
+        assertTrue(maxOf(p.width, p.height) <= 512)
+    }
 }

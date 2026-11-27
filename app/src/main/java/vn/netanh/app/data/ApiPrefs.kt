@@ -21,6 +21,14 @@ class ApiPrefs(ctx: Context) {
         get() = p.getString("replicate_model", "").orEmpty()
         set(v) = p.edit().putString("replicate_model", v.trim()).apply()
 
+    /** Cloudflare Workers AI: Account ID (điền sẵn theo tài khoản của chủ app, sửa được) và model. Token vẫn do người dùng dán. */
+    var cloudflareAccount: String
+        get() = p.getString("cf_account", DEFAULT_CF_ACCOUNT).orEmpty()
+        set(v) = p.edit().putString("cf_account", v.trim()).apply()
+    var cloudflareModel: String
+        get() = p.getString("cf_model", ExternalApi.CF_DEFAULT_MODEL).orEmpty()
+        set(v) = p.edit().putString("cf_model", v.trim()).apply()
+
     /** Đang chọn Nguồn xử lý: API ngoài. (Máy chủ GPU là mức 6, lưu ở [RemotePrefs].) */
     var apiOn: Boolean
         get() = p.getBoolean("on", false)
@@ -31,9 +39,12 @@ class ApiPrefs(ctx: Context) {
         set(v) = p.edit().putString("engine", v).apply()
 
     fun config() = ExternalApi.Config(
-        ExternalApi.PROVIDERS.map { it.first }.associateWith { key(it) }.filterValues { it.isNotBlank() }, replicateModel)
+        ExternalApi.PROVIDERS.map { it.first }.associateWith { key(it) }.filterValues { it.isNotBlank() }, replicateModel,
+        cloudflareAccount = cloudflareAccount, cloudflareModel = cloudflareModel)
 
     companion object {
+        /** Account ID Cloudflare điền sẵn (không phải bí mật, không có token thì vô dụng). */
+        const val DEFAULT_CF_ACCOUNT = "2d44a1652e22725feceab64117a02303"
         /** •••••1234 */
         fun mask(key: String) = if (key.isEmpty()) "" else if (key.length > 8) "••••••" + key.takeLast(4) else "•".repeat(key.length)
     }

@@ -477,11 +477,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun apiKeyMask(provider: String) = ApiPrefs.mask(apiPrefs.key(provider))
     val replicateModel: String get() = apiPrefs.replicateModel
+    val cloudflareAccount: String get() = apiPrefs.cloudflareAccount
+    val cloudflareModel: String get() = apiPrefs.cloudflareModel
 
     /** Lưu khoá: [key] null = giữ khoá cũ (chỉ đổi model), rỗng = xoá. */
-    fun saveApiKey(provider: String, key: String?, model: String? = null) {
+    fun saveApiKey(provider: String, key: String?, model: String? = null, account: String? = null) {
         if (key != null) apiPrefs.setKey(provider, key)
         if (provider == ExternalApi.REPLICATE && model != null) apiPrefs.replicateModel = model
+        if (provider == ExternalApi.CLOUDFLARE) { account?.let { apiPrefs.cloudflareAccount = it }; model?.let { apiPrefs.cloudflareModel = it } }
         apiEngines = ExternalApi.engines(apiPrefs.config())
         if (apiEngines.none { it.id == apiEngineId }) chooseEngine(apiEngines.firstOrNull()?.id.orEmpty())
         if (apiOn && apiEngines.isEmpty()) updateApiOn(false)

@@ -19,6 +19,8 @@ import java.util.UUID
  * Chỉ dùng java.net, kiểm thử được bằng máy chủ giả. Gọi trên luồng nền.
  */
 object ExternalApi {
+    const val CLOUDFLARE = "cloudflare"
+    const val CF_DEFAULT_MODEL = "@cf/runwayml/stable-diffusion-v1-5-img2img"
     const val GEMINI = "gemini"
     const val OPENAI = "openai"
     const val GROK = "grok"
@@ -28,6 +30,7 @@ object ExternalApi {
 
     /** Dịch vụ để người dùng nhập khoá: (khoá, tên hiện, trang tạo khoá). */
     val PROVIDERS = listOf(
+        Triple(CLOUDFLARE, "Cloudflare Workers AI (cần Account ID)", "https://dash.cloudflare.com/profile/api-tokens"),
         Triple(GEMINI, "Google Gemini (sửa ảnh)", "https://aistudio.google.com/apikey"),
         Triple(OPENAI, "OpenAI gpt-image (sửa ảnh)", "https://platform.openai.com/api-keys"),
         Triple(GROK, "Grok xAI (sửa ảnh)", "https://console.x.ai"),
@@ -44,6 +47,9 @@ object ExternalApi {
         /** Replicate: "owner/name[:version]". */
         val replicateModel: String = "",
         val replicateImageField: String = "image",
+        /** Cloudflare Workers AI: Account ID và model (rỗng = [CF_DEFAULT_MODEL]). */
+        val cloudflareAccount: String = "",
+        val cloudflareModel: String = "",
     ) {
         fun hasKey(provider: String) = !keys[provider].isNullOrBlank()
     }
@@ -51,6 +57,8 @@ object ExternalApi {
     /** Các nguồn dùng được với [cfg] (đã có khoá; Replicate cần thêm model). */
     fun engines(cfg: Config): List<Engine> = buildList {
         val gen = "Model tạo ảnh: có thể vẽ lại chi tiết, chưa kiểm giữ khuôn mặt trên điện thoại"
+        if (cfg.hasKey(CLOUDFLARE) && cfg.cloudflareAccount.isNotBlank()) add(Engine("cloudflare-flux", "Cloudflare SD 1.5 img2img (sửa ảnh)", CLOUDFLARE,
+            "theo bảng giá Cloudflare Workers AI", "Vẽ lại ảnh cỡ ≤ 512 px: mất chi tiết, dễ đổi mặt, chưa kiểm giữ khuôn mặt trên điện thoại"))
         if (cfg.hasKey(GEMINI)) add(Engine("gemini-image", "Gemini (sửa ảnh)", GEMINI, "theo bảng giá Google, ~0,04 USD mỗi ảnh", gen))
         if (cfg.hasKey(OPENAI)) add(Engine("openai-image", "OpenAI gpt-image (sửa ảnh)", OPENAI, "theo bảng giá OpenAI, ~0,05–0,2 USD mỗi ảnh", gen))
         if (cfg.hasKey(GROK)) add(Engine("grok-image", "Grok (xAI, sửa ảnh)", GROK, "theo bảng giá xAI", gen))
@@ -94,6 +102,7 @@ object ExternalApi {
             "stability-conservative" -> { aspect(); fit(9_437_184L, minSide = 64).let { Plan(it.first, it.second, 9 shl 20) } }
             "stability-fast" -> { aspect(); fit(1_048_576L, maxSide = 1536, minSide = 32).let { Plan(it.first, it.second, 9 shl 20) } }
             "gemini-image", "openai-image", "grok-image" -> fit(4_000_000L).let { Plan(it.first, it.second, 7 shl 20) }
+            "cloudflare-flux" -> fit(512L * 512L, maxSide = 512).let { Plan(it.first, it.second, 4 shl 20) }
             "replicate" -> fit(4_000_000L).let { Plan(it.first, it.second, 8 shl 20) }
             else -> throw ApiError("bad_engine", "Nguồn xử lý không có: $engineId")
         }
@@ -176,6 +185,7 @@ object ExternalApi {
     ): ByteArray {
         val key = cfg.keys[engine.provider]?.takeIf { it.isNotBlank() } ?: throw ApiError("bad_key", "Chưa nhập khoá ${engine.label}")
         return when (engine.id) {
+            "cloudflare-flux" -> cloudflare(key, cfg, data, mime, say, http)
             "gemini-image" -> gemini(key, data, mime, say, http)
             "openai-image" -> openai(key, data, mime, say, http)
             "grok-image" -> grok(key, data, mime, say, http)
@@ -203,6 +213,29 @@ object ExternalApi {
 
     private fun b64(s: String): ByteArray = try { Base64.getDecoder().decode(s) } catch (e: IllegalArgumentException) {
         throw ApiError("bad_output", "API trả ảnh không đọc được")
+    }
+
+    /** Cloudflare Workers AI: SD 1.5 img2img (JSON, trả PNG nhị phân) hoặc FLUX (multipart) nếu model có "flux". */
+    private fun cloudflare(key: String, cfg: Config, data: ByteArray, mime: String, say: (String) -> Unit, http: Http): ByteArray {
+        val acct = cfg.cloudflareAccount.trim()
+        if (acct.isEmpty() || !acct.all { it.isLetterOrDigit() }) throw ApiError("bad_key", "Cloudflare: thiếu hoặc sai Account ID")
+        val model = cfg.cloudflareModel.ifBlank { CF_DEFAULT_MODEL }
+        val url = "https://api.cloudflare.com/client/v4/accounts/$acct/ai/run/$model"
+        say("Đang gửi ảnh lên Cloudflare Workers AI…")
+        val r = if ("flux" in model) {
+            val (body, ctype) = multipart(mapOf("prompt" to PROMPT, "width" to "1024", "height" to "1024"), "input_image_0",
+                if ("png" in mime) "anh.png" else "anh.jpg", data, mime)
+            http.call("POST", url, mapOf("Authorization" to "Bearer $key", "Content-Type" to ctype), body, 300_000)
+        } else {
+            val body = MiniJson.write(mapOf("prompt" to "HDR beauty retouch, natural skin tones, high detail, same person, same face, same pose",
+                "image_b64" to Base64.getEncoder().encodeToString(data), "strength" to 0.4, "num_steps" to 20)).toByteArray()
+            http.call("POST", url, mapOf("Authorization" to "Bearer $key", "Content-Type" to "application/json"), body, 300_000)
+        }
+        if (r.status < 400 && r.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value?.startsWith("image/") == true) return r.body
+        val out = jsonOrError(r, "Cloudflare")
+        val res = (out["result"] as? Map<*, *>) ?: out
+        (res["image"] as? String)?.takeIf { it.isNotBlank() }?.let { return b64(it.substringAfter(',')) }
+        throw ApiError("bad_output", "Cloudflare không trả ảnh")
     }
 
     private fun gemini(key: String, data: ByteArray, mime: String, say: (String) -> Unit, http: Http): ByteArray {
