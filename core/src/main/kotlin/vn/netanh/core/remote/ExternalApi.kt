@@ -12,18 +12,25 @@ import java.util.UUID
 /**
  * Gọi thẳng API xử lý ảnh ngoài từ điện thoại bằng khoá người dùng tự nhập (cách của bản PC 0.16.0:
  * net_anh/providers.py + sources.py). Cùng ba dịch vụ, cùng giới hạn ảnh, cùng nội dung yêu cầu:
+ * Gemini, OpenAI (gpt-image), Grok (xAI): model sửa ảnh theo lời nhắc (0.11.1, đúng lộ trình);
  * fal.ai Clarity Upscaler, Stability AI (Conservative, Fast), Replicate (model tự chọn).
  *
  * Không dính Android: app đưa ảnh đã chuẩn bị (bỏ EXIF, thu nhỏ theo [plan], nén lại) vào [run] và nhận byte ảnh kết quả.
  * Chỉ dùng java.net, kiểm thử được bằng máy chủ giả. Gọi trên luồng nền.
  */
 object ExternalApi {
+    const val GEMINI = "gemini"
+    const val OPENAI = "openai"
+    const val GROK = "grok"
     const val FAL = "fal"
     const val STABILITY = "stability"
     const val REPLICATE = "replicate"
 
     /** Dịch vụ để người dùng nhập khoá: (khoá, tên hiện, trang tạo khoá). */
     val PROVIDERS = listOf(
+        Triple(GEMINI, "Google Gemini (sửa ảnh)", "https://aistudio.google.com/apikey"),
+        Triple(OPENAI, "OpenAI gpt-image (sửa ảnh)", "https://platform.openai.com/api-keys"),
+        Triple(GROK, "Grok xAI (sửa ảnh)", "https://console.x.ai"),
         Triple(FAL, "fal.ai (Clarity Upscaler)", "https://fal.ai/dashboard/keys"),
         Triple(STABILITY, "Stability AI (Upscale)", "https://platform.stability.ai/account/keys"),
         Triple(REPLICATE, "Replicate (model tự chọn)", "https://replicate.com/account/api-tokens"),
@@ -43,6 +50,10 @@ object ExternalApi {
 
     /** Các nguồn dùng được với [cfg] (đã có khoá; Replicate cần thêm model). */
     fun engines(cfg: Config): List<Engine> = buildList {
+        val gen = "Model tạo ảnh: có thể vẽ lại chi tiết, chưa kiểm giữ khuôn mặt trên điện thoại"
+        if (cfg.hasKey(GEMINI)) add(Engine("gemini-image", "Gemini (sửa ảnh)", GEMINI, "theo bảng giá Google, ~0,04 USD mỗi ảnh", gen))
+        if (cfg.hasKey(OPENAI)) add(Engine("openai-image", "OpenAI gpt-image (sửa ảnh)", OPENAI, "theo bảng giá OpenAI, ~0,05–0,2 USD mỗi ảnh", gen))
+        if (cfg.hasKey(GROK)) add(Engine("grok-image", "Grok (xAI, sửa ảnh)", GROK, "theo bảng giá xAI", gen))
         if (cfg.hasKey(FAL)) add(Engine("fal-clarity", "fal.ai Clarity (khuếch tán)", FAL, "~0,03 USD mỗi MP ảnh ra",
             "Ảnh rất mờ; có thể thêm chi tiết không có trong ảnh gốc"))
         if (cfg.hasKey(STABILITY)) {
@@ -82,6 +93,7 @@ object ExternalApi {
             "fal-clarity" -> { val f = if (upscale == 4) 4 else 2; fit(16_000_000L / (f * f)).let { Plan(it.first, it.second, 8 shl 20) } }
             "stability-conservative" -> { aspect(); fit(9_437_184L, minSide = 64).let { Plan(it.first, it.second, 9 shl 20) } }
             "stability-fast" -> { aspect(); fit(1_048_576L, maxSide = 1536, minSide = 32).let { Plan(it.first, it.second, 9 shl 20) } }
+            "gemini-image", "openai-image", "grok-image" -> fit(4_000_000L).let { Plan(it.first, it.second, 7 shl 20) }
             "replicate" -> fit(4_000_000L).let { Plan(it.first, it.second, 8 shl 20) }
             else -> throw ApiError("bad_engine", "Nguồn xử lý không có: $engineId")
         }
@@ -164,6 +176,9 @@ object ExternalApi {
     ): ByteArray {
         val key = cfg.keys[engine.provider]?.takeIf { it.isNotBlank() } ?: throw ApiError("bad_key", "Chưa nhập khoá ${engine.label}")
         return when (engine.id) {
+            "gemini-image" -> gemini(key, data, mime, say, http)
+            "openai-image" -> openai(key, data, mime, say, http)
+            "grok-image" -> grok(key, data, mime, say, http)
             "fal-clarity" -> fal(key, data, mime, upscale, cancel, say, http, pollMs)
             "stability-conservative" -> stability(key, "conservative", mapOf("prompt" to "high quality portrait photo, natural skin texture, sharp details",
                 "creativity" to "0.25"), data, mime, say, http)
@@ -178,6 +193,60 @@ object ExternalApi {
         val r = http.call("GET", url, headers, null, 120_000)
         if (r.status >= 400) throw ApiError("bad_output", "Không tải được ảnh kết quả (${r.status})", r.status)
         return r.body
+    }
+
+    /** Lời nhắc giống bản PC (providers.DEFAULT_PROMPT): giữ nguyên người, không làm đẹp. */
+    private const val PROMPT = "Restore and enhance this photo: make it sharper and clearer, reduce noise and blur, keep natural skin " +
+        "texture and fine details. Do not change the person's identity, face shape, expression, age, clothing, " +
+        "pose, background or composition. Do not beautify, retouch or add anything. Return the same photo, " +
+        "just higher quality."
+
+    private fun b64(s: String): ByteArray = try { Base64.getDecoder().decode(s) } catch (e: IllegalArgumentException) {
+        throw ApiError("bad_output", "API trả ảnh không đọc được")
+    }
+
+    private fun gemini(key: String, data: ByteArray, mime: String, say: (String) -> Unit, http: Http): ByteArray {
+        val body = MiniJson.write(mapOf(
+            "contents" to listOf(mapOf("parts" to listOf(mapOf("text" to PROMPT),
+                mapOf("inline_data" to mapOf("mime_type" to mime, "data" to Base64.getEncoder().encodeToString(data)))))),
+            "generationConfig" to mapOf("responseModalities" to listOf("IMAGE")))).toByteArray()
+        say("Đang gửi ảnh lên Gemini…")
+        val out = jsonOrError(http.call("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            mapOf("x-goog-api-key" to key, "Content-Type" to "application/json"), body, 300_000), "Gemini")
+        (out["promptFeedback"] as? Map<*, *>)?.get("blockReason")?.let { throw ApiError("rejected", "Gemini chặn ảnh này ($it)") }
+        for (cand in out["candidates"] as? List<*> ?: emptyList<Any?>()) {
+            val parts = ((cand as? Map<*, *>)?.get("content") as? Map<*, *>)?.get("parts") as? List<*> ?: continue
+            for (part in parts) {
+                val blob = ((part as? Map<*, *>)?.get("inlineData") ?: (part as? Map<*, *>)?.get("inline_data")) as? Map<*, *> ?: continue
+                (blob["data"] as? String)?.let { return b64(it) }
+            }
+        }
+        throw ApiError("bad_output", "Gemini không trả ảnh (có thể bị bộ lọc nội dung chặn)")
+    }
+
+    private fun firstImage(out: Map<String, Any?>, who: String, http: Http): ByteArray {
+        val item = (out["data"] as? List<*>)?.firstOrNull() as? Map<*, *>
+        (item?.get("b64_json") as? String)?.let { return b64(it) }
+        (item?.get("url") as? String)?.let { return fetchImage(it, http) }
+        throw ApiError("bad_output", "$who không trả ảnh")
+    }
+
+    private fun openai(key: String, data: ByteArray, mime: String, say: (String) -> Unit, http: Http): ByteArray {
+        val (body, ctype) = multipart(mapOf("model" to "gpt-image-1", "prompt" to PROMPT, "size" to "auto", "n" to "1",
+            "input_fidelity" to "high"), "image", if ("png" in mime) "anh.png" else "anh.jpg", data, mime)
+        say("Đang gửi ảnh lên OpenAI…")
+        val out = jsonOrError(http.call("POST", "https://api.openai.com/v1/images/edits",
+            mapOf("Authorization" to "Bearer $key", "Content-Type" to ctype), body, 300_000), "OpenAI")
+        return firstImage(out, "OpenAI", http)
+    }
+
+    private fun grok(key: String, data: ByteArray, mime: String, say: (String) -> Unit, http: Http): ByteArray {
+        val body = MiniJson.write(mapOf("model" to "grok-imagine-image-2.0", "prompt" to PROMPT,
+            "image" to mapOf("url" to dataUri(data, mime)), "response_format" to "b64_json", "n" to 1)).toByteArray()
+        say("Đang gửi ảnh lên Grok (xAI)…")
+        val out = jsonOrError(http.call("POST", "https://api.x.ai/v1/images/edits",
+            mapOf("Authorization" to "Bearer $key", "Content-Type" to "application/json"), body, 300_000), "Grok")
+        return firstImage(out, "Grok", http)
     }
 
     private fun fal(key: String, data: ByteArray, mime: String, upscale: Int, cancel: CancelToken?, say: (String) -> Unit, http: Http, pollMs: Long): ByteArray {

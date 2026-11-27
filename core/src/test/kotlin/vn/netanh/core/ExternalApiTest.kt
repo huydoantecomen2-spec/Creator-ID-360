@@ -123,4 +123,24 @@ class ExternalApiTest {
         } catch (e: ApiError) { assertTrue(e.message!!.contains("NSFW")) }
         assertEquals("https://api.replicate.com/v1/models/owner/model/predictions", calls[0].second)
     }
+
+    @Test fun geminiOpenaiGrokCallRightEndpoints() {
+        val cfg = ExternalApi.Config(mapOf("gemini" to "GK", "openai" to "OK", "grok" to "XK"))
+        assertEquals(listOf("gemini-image", "openai-image", "grok-image"), ExternalApi.engines(cfg).map { it.id })
+        val png = java.util.Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))
+        val seen = mutableListOf<Triple<String, Map<String, String>, String>>()
+        val h = http { m, u ->
+            seen += Triple(u, emptyMap(), "")
+            when {
+                u.startsWith("https://generativelanguage.googleapis.com/") -> json(200, """{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"$png"}}]}}]}""")
+                else -> json(200, """{"data":[{"b64_json":"$png"}]}""")
+            }
+        }
+        for (id in listOf("gemini-image", "openai-image", "grok-image")) {
+            val e = ExternalApi.engines(cfg).first { it.id == id }
+            assertEquals(listOf<Byte>(1, 2, 3), ExternalApi.run(e, cfg, byteArrayOf(9), "image/png", http = h).toList())
+        }
+        assertEquals(listOf("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            "https://api.openai.com/v1/images/edits", "https://api.x.ai/v1/images/edits"), seen.map { it.first })
+    }
 }

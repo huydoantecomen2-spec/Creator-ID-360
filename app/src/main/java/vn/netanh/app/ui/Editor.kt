@@ -469,7 +469,7 @@ private fun SourceBlock(vm: EditorViewModel) {
             if (vm.remotePaired) "${vm.remoteName} · đã ghép nối." else "chưa ghép nối.")
         Source.API -> {
             val engines = vm.apiEngines
-            if (engines.isEmpty()) Note("Chưa có khoá API nào. Nhập khoá fal.ai, Stability AI hoặc Replicate để dùng.")
+            if (engines.isEmpty()) Note("Chưa có khoá API nào. Nhập khoá Gemini, OpenAI, Grok, fal.ai, Stability AI hoặc Replicate để dùng.")
             else {
                 DropRow("Dịch vụ", vm.selectedEngine?.label.orEmpty(), engines.map { it.id to it.label }, !vm.busy, false) { vm.chooseEngine(it) }
                 vm.selectedEngine?.let { Note("${it.price}. ${it.note}. Mức nét không áp dụng. Mỗi lần làm nét sẽ hỏi lại trước khi gửi ảnh ra ngoài.") }
