@@ -41,3 +41,28 @@ jobs:
           for f in NetAnh-$VER-*.apk; do split -b 90m -d "$f" "$f.part"; done
           git add -f NetAnh-$VER-*.apk.part*
           git commit -qm "APK $VER"; git push -f origin HEAD:apk
+
+  # Nhánh thử (source-api-*): lưu APK vào nhánh apk-thu-<phiên bản> (cắt 90 MB), KHÔNG đăng Release
+  apk-nhanh-thu:
+    needs: build
+    if: startsWith(github.ref, 'refs/heads/source-api-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: NetAnh-debug-apk
+          path: /tmp/apk
+      - name: Lưu APK vào nhánh apk-thu
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mkdir -p /tmp/out
+          for a in arm64-v8a armeabi-v7a; do
+            f=/tmp/apk/app-$a-debug.apk
+            sha256sum "$f" | sed "s# /tmp/apk/# #" > /tmp/out/NetAnh-$VER-$a.sha256
+            split -b 90m -d "$f" /tmp/out/NetAnh-$VER-$a.apk.part
+          done
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout --orphan apk-thu-out; git rm -rfq --cached .; find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp /tmp/out/* .; git add -f NetAnh-*
+          git commit -qm "APK $VER (nhánh thử)"; git push origin HEAD:refs/heads/apk-thu-$VER
