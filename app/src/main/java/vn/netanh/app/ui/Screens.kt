@@ -85,6 +85,7 @@ import vn.netanh.core.Mode
 import vn.netanh.core.PresetSet
 import vn.netanh.core.Phone
 import vn.netanh.core.Preset
+import vn.netanh.core.remote.ExternalApi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -238,6 +239,118 @@ internal fun RemoteSetupDialog(vm: EditorViewModel, onClose: () -> Unit) {
     )
 }
 
+
+// ---------------------------------------------------------------- API ngoài: khoá, đồng ý gửi ảnh; xử lý thư mục
+
+/** Nhập khoá API ngoài (như tab "API ngoài" của bản PC): chỉ lưu trên điện thoại này, gửi duy nhất cho dịch vụ đó. */
+@Composable
+internal fun ApiKeysDialog(vm: EditorViewModel, onClose: () -> Unit) {
+    var prov by remember { mutableStateOf(ExternalApi.PROVIDERS.first().first) }
+    var key by remember(prov) { mutableStateOf("") }
+    var model by remember(prov) { mutableStateOf(vm.replicateModel) }
+    var menu by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val (_, name, link) = ExternalApi.PROVIDERS.first { it.first == prov }
+    val saved = vm.apiKeyMask(prov)
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("API ngoài") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Dùng dịch vụ ngoài là ảnh rời khỏi điện thoại và có tính phí vào tài khoản của bạn. Khoá API do bạn tự tạo trên " +
+                    "trang của dịch vụ, chỉ lưu trên điện thoại này, không gửi cho ai khác. Mỗi lần làm nét app sẽ hỏi lại trước khi gửi ảnh.",
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A85A))
+                Box {
+                    OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                        ExternalApi.PROVIDERS.forEach { (k, n, _) ->
+                            androidx.compose.material3.DropdownMenuItem({ Text(n) }, { prov = k; menu = false })
+                        }
+                    }
+                }
+                OutlinedTextField(key, { key = it.trim() }, label = { Text(if (saved.isNotEmpty()) "Khoá API (đã lưu $saved)" else "Khoá API") },
+                    singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                if (prov == ExternalApi.REPLICATE)
+                    OutlinedTextField(model, { model = it.trim() }, label = { Text("Model (owner/name[:version])") }, singleLine = true,
+                        placeholder = { Text("nightmareai/real-esrgan") }, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }) { Text("Tạo khoá API trên trang của dịch vụ") }
+                Text("Sẵn dùng: " + (vm.apiEngines.joinToString { it.label }.ifEmpty { "chưa có dịch vụ nào có khoá" }), style = MaterialTheme.typography.bodySmall)
+                if (saved.isNotEmpty()) TextButton(onClick = { vm.saveApiKey(prov, "") }) { Text("Xoá khoá $name") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.saveApiKey(prov, key.ifEmpty { null }, if (prov == ExternalApi.REPLICATE) model else null); key = "" },
+                enabled = key.isNotEmpty() || (prov == ExternalApi.REPLICATE && model != vm.replicateModel)) { Text("Lưu") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Đóng") } },
+    )
+}
+
+/** Hỏi đồng ý gửi ảnh ra khỏi máy (nội dung như PRIVACY_API của bản PC). Nút mặc định là Không gửi. */
+@Composable
+internal fun ApiConsentDialog(vm: EditorViewModel, e: ExternalApi.Engine) {
+    var dontAsk by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { vm.consentAnswer(false, false) },
+        title = { Text("Gửi ảnh ra khỏi máy?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ảnh sẽ rời điện thoại và được gửi tới máy chủ của ${e.label} (${e.provider}).")
+                Text("• App bỏ sạch EXIF (vị trí GPS, tên máy, thời gian) và thu nhỏ theo giới hạn của dịch vụ trước khi gửi.", style = MaterialTheme.typography.bodySmall)
+                Text("• Dịch vụ có thể lưu ảnh một thời gian theo điều khoản riêng của họ (Replicate ghi xoá sau 1 giờ, Stability giữ kết quả 24 giờ). " +
+                    "Đừng gửi ảnh giấy tờ, ảnh trẻ em hay ảnh riêng tư nếu không chắc.", style = MaterialTheme.typography.bodySmall)
+                Text("• Có tính phí vào tài khoản của bạn: ${e.price}.", style = MaterialTheme.typography.bodySmall)
+                Text("• Điện thoại chưa kiểm giữ khuôn mặt: hãy so Trước/Sau, mặt bị đổi thì dùng Trên máy. Dịch vụ lỗi thì app tự xử lý trên điện thoại.", style = MaterialTheme.typography.bodySmall)
+                Text("• Dịch vụ ngoài chỉ làm nét/phóng to: khử bóng da, tông mẫu, đổi nền, khôi phục ảnh cũ không áp dụng.", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.clickable { dontAsk = !dontAsk }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(dontAsk, { dontAsk = it })
+                    Text("Không hỏi lại cho dịch vụ này đến khi đóng app", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.consentAnswer(true, dontAsk) }) { Text("Đồng ý gửi") } },
+        dismissButton = { TextButton(onClick = { vm.consentAnswer(false, false) }) { Text("Không gửi") } },
+    )
+}
+
+/** Xử lý cả thư mục qua máy chủ GPU: xác nhận (kèm riêng tư), tiến trình, kết quả. */
+@Composable
+internal fun BatchDialog(vm: EditorViewModel, st: BatchState) {
+    AlertDialog(
+        onDismissRequest = { vm.closeBatch() },
+        title = { Text(when (st.stage) { BatchState.Stage.CONFIRM -> "Xử lý cả thư mục"; BatchState.Stage.RUN -> "Đang xử lý thư mục"; else -> "Đã xử lý thư mục" }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (st.stage) {
+                    BatchState.Stage.CONFIRM -> {
+                        Text("Thư mục “${st.folder}”: ${st.total} ảnh" + if (st.already > 0) " (${st.already} ảnh đã có kết quả sẽ được bỏ qua)." else ".")
+                        Text("Từng ảnh được gửi tới máy chủ GPU ${vm.remoteName.ifEmpty { vm.remoteAddress }} (mức 6), làm lần lượt rồi lưu vào thư mục " +
+                            "${vn.netanh.app.io.FolderIo.OUT_DIR} bên trong thư mục này, tên <ảnh>_net.jpg. Ảnh gốc giữ nguyên.", style = MaterialTheme.typography.bodySmall)
+                        Text("• Máy chủ chỉ giữ ảnh trong RAM, xoá sau 15 phút. Trong mạng nhà kết nối là http không mã hoá; ở ngoài nên dùng Tailscale hoặc địa chỉ https. " +
+                            "Chỉ dùng máy chủ của bạn hoặc người bạn tin.", style = MaterialTheme.typography.bodySmall)
+                        Text("• Dùng thông số đang chọn (máy chụp, phóng to, đối tượng, đổi nền, khôi phục, khử bóng da). Máy chủ lỗi giữa chừng thì dừng, " +
+                            "chạy lại sẽ bỏ qua ảnh đã xong. Giữ app mở và màn hình sáng trong lúc làm.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    BatchState.Stage.RUN -> {
+                        LinearProgressIndicator(progress = { if (st.total == 0) 0f else st.index.toFloat() / st.total }, Modifier.fillMaxWidth())
+                        Text("${st.index}/${st.total} ảnh", style = MaterialTheme.typography.bodySmall)
+                        Text(st.message, style = MaterialTheme.typography.bodySmall)
+                    }
+                    BatchState.Stage.DONE -> Text(st.summary)
+                }
+            }
+        },
+        confirmButton = {
+            when (st.stage) {
+                BatchState.Stage.CONFIRM -> TextButton(onClick = vm::confirmBatch) { Text("Gửi ${st.total - st.already} ảnh") }
+                BatchState.Stage.RUN -> TextButton(onClick = vm::cancel) { Text("Huỷ") }
+                else -> TextButton(onClick = { vm.closeBatch() }) { Text("Đóng") }
+            }
+        },
+        dismissButton = { if (st.stage == BatchState.Stage.CONFIRM) TextButton(onClick = { vm.closeBatch() }) { Text("Không gửi") } },
+    )
+}
 
 // ---------------------------------------------------------------- preset theo đối tượng
 

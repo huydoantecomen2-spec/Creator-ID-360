@@ -1,6 +1,14 @@
 # Beauty HDR Android: bản 0.10 (trên máy + máy chủ tuỳ chọn)
 
 
+## Mới trong 0.11: Nguồn xử lý, API ngoài, xử lý thư mục (theo bản PC 0.16.0, 2026-11-27)
+
+- **Nguồn xử lý** (Đơn giản: bước 2; Chuyên sâu: nhóm "Nguồn xử lý"): *Trên máy* (như trước), *Máy chủ GPU* (= mức 6, máy tính hoặc GPU thuê), *API ngoài*.
+- **API ngoài** như PC: người dùng tự nhập khoá fal.ai (Clarity), Stability AI (Conservative, Fast) hoặc Replicate (kèm model) ở "Khoá API ngoài…"; khoá chỉ lưu trong SharedPreferences riêng của app, gửi duy nhất cho dịch vụ đó. Ảnh gửi thẳng từ điện thoại: bỏ EXIF (nén lại từ điểm ảnh), thu nhỏ theo giới hạn từng dịch vụ (`ExternalApi.plan`, cùng bảng với providers.py). **Hộp đồng ý** hiện trước mỗi lần gửi (tên dịch vụ, giá, lưu ảnh, không áp dụng khử bóng/tông mẫu/đổi nền/khôi phục); tích "không hỏi lại" chỉ nhớ đến khi đóng app, không ghi xuống máy. API lỗi, hết credit, sai khoá, mất mạng → tự xử lý trên điện thoại và báo lý do. **Chưa có kiểm giữ khuôn mặt (ArcFace) trên điện thoại**: báo trong hộp đồng ý và ghi chú kết quả.
+- **Xử lý cả thư mục qua máy chủ GPU**: menu ⋮ › "Xử lý cả thư mục (máy chủ GPU)…" › chọn thư mục (SAF, không cần quyền bộ nhớ) › hộp xác nhận › làm lần lượt từng ảnh mức 6 với thông số đang chọn, lưu `<tên>_net.jpg` vào thư mục con `BeautyHDR`. Làm lại thì bỏ qua ảnh đã có kết quả. Máy chủ mất kết nối / huỷ ghép nối / đầy hàng đợi: dừng và báo; ảnh nào lỗi riêng thì bỏ qua và liệt kê. Không tự xử lý trên điện thoại cả thư mục. Tông mẫu và Nâng màu cảnh không áp dụng ở chế độ thư mục.
+- Lõi (test bằng `./gradlew -PcoreOnly :core:test`): `remote/ExternalApi.kt`, `remote/RemoteBatch.kt`, `RemoteClient` đọc `info.engines` và gửi `engine=`/`consent=1` (máy chủ GPU có API ngoài do máy chủ giữ khoá; giao diện 0.11 chưa dùng).
+- Chưa kiểm: biên dịch và chạy trên máy thật, khoá API thật (bộ nối viết theo tài liệu công khai, test dùng dịch vụ giả như bản PC; fal.ai chưa rõ có nhận ảnh dạng data URI), máy chủ GPU thật, thư mục lớn, chạy nền khi tắt màn hình (chưa có dịch vụ nền: giữ app mở).
+
 ## Mới trong 0.10: đưa tính năng PC 0.13–0.14.1 sang điện thoại (2026-11-26)
 
 | Tính năng | Ở đâu | Trên điện thoại | Khác bản PC |
