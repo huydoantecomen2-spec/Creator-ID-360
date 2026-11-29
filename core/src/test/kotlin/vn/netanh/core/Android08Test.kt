@@ -270,6 +270,41 @@ class Android08Test {
         assertEquals(r["mono_gray"], Restore.isMono(CoreTest.res("old_gray.png")))
     }
 
+    /** Ảnh màu nhạt (chụp thiếu sáng, tường xám, da nhợt) trước đây bị coi là đen trắng và ép thành xám hoàn toàn. */
+    private fun desaturate(img: Mat, k: Double): Mat {
+        val hsv = Mat(); org.opencv.imgproc.Imgproc.cvtColor(img, hsv, org.opencv.imgproc.Imgproc.COLOR_BGR2HSV)
+        val ch = ArrayList<Mat>(); Core.split(hsv, ch); hsv.release()
+        ch[1].convertTo(ch[1], org.opencv.core.CvType.CV_8U, k)
+        val m = Mat(); Core.merge(ch, m); ch.forEach { it.release() }
+        val out = Mat(); org.opencv.imgproc.Imgproc.cvtColor(m, out, org.opencv.imgproc.Imgproc.COLOR_HSV2BGR); m.release()
+        return out
+    }
+
+    private fun chroma(img: Mat): Double = Restore.monoSpread(img)
+
+    @Test fun fadeKeepsColourOfPaleColourPhoto() {
+        val src = CoreTest.res("faces.png")
+        var tested = 0
+        for (k in doubleArrayOf(0.4, 0.3, 0.25, 0.2)) {
+            val pale = desaturate(src, k)
+            val before = chroma(pale)
+            if (before !in 7.0..21.0) continue // chỉ xét ảnh màu nhạt nằm trong vùng từng bị ép xám
+            val (out, _) = Restore.fade(pale)
+            val after = chroma(out)
+            println("Màu nhạt k=$k: độ lệch màu trước ${"%.1f".format(before)}, sau phục hồi ${"%.1f".format(after)}")
+            assertTrue("ảnh màu nhạt bị mất màu: $before → $after", after > 0.5 * before)
+            tested++
+        }
+        assertTrue("không dựng được ảnh màu nhạt để thử", tested > 0)
+    }
+
+    @Test fun fadeStillFlattensTrueBlackAndWhite() {
+        val g = CoreTest.res("old_gray.png")
+        val (out, note) = Restore.fade(g)
+        assertTrue(note, note.startsWith("ảnh đen trắng"))
+        assertTrue(chroma(out) < Restore.MONO_SURE)
+    }
+
     @Test fun restoreRotatesAndCleans() {
         val img = CoreTest.res("faces.png")
         val rot = Mat(); Core.rotate(img, rot, Core.ROTATE_90_COUNTERCLOCKWISE)
