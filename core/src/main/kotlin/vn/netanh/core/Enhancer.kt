@@ -385,6 +385,14 @@ class Enhancer(
      * Giữ dáng và màu môi của ảnh gốc (như keep_lips bản PC 0.8.1): vùng môi (elip quanh hai khoé miệng) lấy từ ảnh gốc
      * phóng bicubic làm nét bằng unsharp, chỉ cộng vân rất mịn (σ 1,5 px) của bản AI; viền vùng môi làm mềm. Sửa [o].
      */
+    private companion object {
+        // Vùng "giữ môi gốc": nửa cao 0,42 → 0,26 độ rộng miệng (0.11.1). Vùng cao quá phủ cả da giữa mũi và môi; unsharp trên
+        // đó làm bóng mờ, lông tơ nhạt ở môi trên thành "ria" đậm dù ảnh gốc không có (ảnh thẻ 4981, mức 4).
+        const val LIPS_HALF_W = 0.62
+        const val LIPS_HALF_H = 0.26
+        const val LIPS_SHARP = 1.5 // unsharp trên môi gốc: 1,8 → 1,5 (cộng 0,5 vân mịn từ AI như trước)
+    }
+
     private fun keepLipsAt(o: Mat, ai: Mat, base: Mat, f: Face, k: Double) {
         val lm = f.landmarks
         val mw = hypot(lm[4][0] - lm[3][0], lm[4][1] - lm[3][1]) * k
@@ -396,11 +404,11 @@ class Enhancer(
         val roi = clipRect(cx - mw - 3 * sig, cy - mw - 3 * sig, cx + mw + 3 * sig, cy + mw + 3 * sig, o.cols(), o.rows()) ?: return
         val m = Mat.zeros(roi.height, roi.width, CvType.CV_32F)
         val ang = Math.toDegrees(kotlin.math.atan2(lm[4][1] - lm[3][1], lm[4][0] - lm[3][0]))
-        Imgproc.ellipse(m, Point(cx - roi.x, cy - roi.y), Size(0.68 * mw, 0.42 * mw), ang, 0.0, 360.0, Scalar(1.0), -1)
+        Imgproc.ellipse(m, Point(cx - roi.x, cy - roi.y), Size(LIPS_HALF_W * mw, LIPS_HALF_H * mw), ang, 0.0, 360.0, Scalar(1.0), -1)
         Imgproc.GaussianBlur(m, m, Size(0.0, 0.0), sig)
         val fo = base.submat(roi)
         val g = Mat(); Imgproc.GaussianBlur(fo, g, Size(0.0, 0.0), max(0.8, 2.0 * px))
-        val sharp = Mat(); Core.addWeighted(fo, 1.8, g, -0.8, 0.0, sharp); g.release()
+        val sharp = Mat(); Core.addWeighted(fo, LIPS_SHARP, g, 1.0 - LIPS_SHARP, 0.0, sharp); g.release()
         val aiSub = ai.submat(roi)
         val ga = Mat(); Imgproc.GaussianBlur(aiSub, ga, Size(0.0, 0.0), max(0.8, 1.5 * px))
         val fine = Mat(); Core.subtract(aiSub, ga, fine); ga.release()

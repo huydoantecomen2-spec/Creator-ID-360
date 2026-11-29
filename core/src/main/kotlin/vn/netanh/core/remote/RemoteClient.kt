@@ -33,9 +33,17 @@ class RemoteClient(
         val busy: Boolean = false, val queue: Int = 0, val address: String = "",
         /** Tham số thêm máy chủ hiểu (PC 0.10.1): restore, bg, subject, styles. Bản cũ hơn: rỗng. */
         val features: Set<String> = emptySet(),
+        /** Nguồn xử lý máy chủ có (PC 0.16.0, API_NGOAI.md): "local" và các API ngoài đã có khoá trên máy chủ. Bản cũ: rỗng. */
+        val engines: List<Engine> = emptyList(),
     ) {
         val label: String get() = "$name · $device"
+        /** API ngoài (fal.ai, Stability, Replicate) máy chủ đã cấu hình; khoá nằm trên máy chủ, không bao giờ gửi cho điện thoại. */
+        val externalEngines: List<Engine> get() = engines.filter { it.external }
     }
+
+    /** Một nguồn xử lý của máy chủ. [price] / [note] hiện trong hộp đồng ý gửi ảnh ra ngoài. */
+    data class Engine(val id: String, val label: String, val provider: String, val external: Boolean,
+                      val price: String = "", val note: String = "")
 
     enum class Kind { UNREACHABLE, UNAUTHORIZED, WRONG_CODE, REJECTED, BUSY, SERVER, TIMEOUT }
 
@@ -120,6 +128,12 @@ class RemoteClient(
             version = m["version"] as? String ?: "?", api = (m["api"] as? Number)?.toInt() ?: 0,
             busy = m["busy"] == true, queue = (m["queue"] as? Number)?.toInt() ?: 0, address = address,
             features = (m["features"] as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: emptySet(),
+            engines = (m["engines"] as? List<*>)?.mapNotNull { e ->
+                val o = e as? Map<*, *> ?: return@mapNotNull null
+                val id = o["id"] as? String ?: return@mapNotNull null
+                Engine(id, o["label"] as? String ?: id, o["provider"] as? String ?: "", o["external"] == true,
+                    o["price"] as? String ?: "", o["note"] as? String ?: "")
+            } ?: emptyList(),
         )
     }
 
@@ -160,12 +174,17 @@ class RemoteClient(
         image: ByteArray, level: String = "6", phone: String = "auto", upscale: Int = 0, maxSide: Int = 4096,
         /** Tham số thêm (khôi phục ảnh cũ, đổi nền, preset đối tượng): xem [extraParams]. Máy chủ cũ bỏ qua. */
         extra: Map<String, String> = emptyMap(),
+        /** Nguồn xử lý: "local" (pipeline của máy chủ) hoặc id API ngoài trong [ServerInfo.engines]. */
+        engine: String = "local",
+        /** Người dùng đã đồng ý gửi ảnh tới dịch vụ ngoài. Máy chủ từ chối (consent_required) nếu thiếu khi [engine] là API ngoài. */
+        consent: Boolean = false,
         cancel: CancelToken? = null, timeoutMs: Long = 20 * 60_000L, pollMs: Long = 800, retryMs: Long = 30_000,
         onProgress: (String) -> Unit = {},
     ): Result {
         fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
         onProgress("Đang gửi ảnh lên máy chủ (${image.size / 1024} KB)…")
         val q = "level=${enc(level)}&phone=${enc(phone)}&upscale=$upscale&max_side=$maxSide&quality=94" +
+            (if (engine != "local" && engine.isNotBlank()) "&engine=${enc(engine)}" + (if (consent) "&consent=1" else "") else "") +
             extra.entries.joinToString("") { "&${enc(it.key)}=${enc(it.value)}" }
         val r = call("POST", "/api/v1/jobs?$q", image, "application/octet-stream", readTimeout = 120_000)
         if (r.code != 202) fail(r)

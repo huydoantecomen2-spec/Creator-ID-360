@@ -120,6 +120,9 @@ private enum class Snap { PEEK, HALF, FULL }
 fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::open) }
     val openPicker = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        tree?.let { vm.pickFolder(it, android.net.Uri.decode(it.lastPathSegment.orEmpty()).substringAfterLast(':').substringAfterLast('/').ifEmpty { "Thư mục" }) }
+    }
     val snack = remember { SnackbarHostState() }
     val ctx = LocalContext.current
     LaunchedEffect(vm.message) { vm.message?.let { snack.showSnackbar(it); vm.message = null } }
@@ -139,7 +142,7 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
     LaunchedEffect(vm.current) { view = CompareMode.SPLIT }
 
     Column(Modifier.fillMaxSize().background(C.screen)) {
-        TopBar(vm, openPicker, onHistory, onPresets = { showPresets = true })
+        TopBar(vm, openPicker, onHistory, onPresets = { showPresets = true }, onFolder = { pickFolder.launch(null) })
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val density = LocalDensity.current
             val total = constraints.maxHeight.toFloat()
@@ -224,18 +227,22 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
         }
     }
     if (vm.askPair) RemoteSetupDialog(vm, onClose = vm::pairDialogClosed)
+    if (vm.askApiKeys) ApiKeysDialog(vm) { vm.askApiKeys = false }
+    vm.askConsent?.let { ApiConsentDialog(vm, it) }
+    vm.batch?.let { BatchDialog(vm, it) }
     if (showPresets) PresetManagerDialog(vm) { showPresets = false }
     if (showHex) HexDialog(vm) { showHex = false }
 }
 
 private fun usingText(vm: EditorViewModel): String = when {
+    vm.apiOn -> "API ngoài · ${vm.selectedEngine?.label ?: "chưa có khoá"}"
     vm.remoteOn -> "Máy tính · mức 6"
     vm.levelAuto -> "Tự động · mức ${vm.effectiveLevel}"
     else -> "Mức ${vm.level} · ${Levels.name(vm.level)}"
 }
 
 @Composable
-private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () -> Unit, onPresets: () -> Unit) {
+private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () -> Unit, onPresets: () -> Unit, onFolder: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val o = vm.original
     Row(Modifier.fillMaxWidth().background(C.bar).statusBarsPadding().height(52.dp).padding(start = 14.dp, end = 4.dp),
@@ -260,7 +267,9 @@ private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () ->
                 DropdownMenuItem({ Text("Hoàn tác") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
                 DropdownMenuItem({ Text("Đóng ảnh") }, { menu = false; vm.close() }, enabled = !vm.busy && o != null)
                 HorizontalDivider(color = C.border)
+                DropdownMenuItem({ Text("Xử lý cả thư mục (máy chủ GPU)…") }, { menu = false; onFolder() }, enabled = !vm.busy)
                 DropdownMenuItem({ Text("Máy chủ trên máy tính…") }, { menu = false; vm.requestPair() })
+                DropdownMenuItem({ Text("Khoá API ngoài…") }, { menu = false; vm.askApiKeys = true })
                 DropdownMenuItem({ Text("Bộ preset theo đối tượng…") }, { menu = false; onPresets() })
             }
         }
@@ -310,7 +319,11 @@ private fun Footer(vm: EditorViewModel, openPicker: () -> Unit) {
                         Link("Huỷ") { vm.cancel() }
                     }
                 }
-                Meta(if (vm.remoteOn) "Đang làm trên ${vm.remoteName.ifEmpty { "máy tính" }}, có thể tắt màn hình" else "Đang làm trên điện thoại")
+                Meta(when {
+                    vm.apiOn -> "Đang làm trên ${vm.apiLabel.ifEmpty { "API ngoài" }}"
+                    vm.remoteOn -> "Đang làm trên ${vm.remoteName.ifEmpty { "máy tính" }}, có thể tắt màn hình"
+                    else -> "Đang làm trên điện thoại"
+                })
             }
             r != null && !vm.dirty -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -319,7 +332,7 @@ private fun Footer(vm: EditorViewModel, openPicker: () -> Unit) {
                         .clickable { vm.share() }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Share, "Chia sẻ", tint = C.fg) }
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val how = if (r.remote) "máy tính, mức 6" else "mức ${r.level} ${Levels.name(r.level)}"
+                    val how = if (r.apiUsed) r.api else if (r.remote) "máy tính, mức 6" else "mức ${r.level} ${Levels.name(r.level)}"
                     Text("Đã làm nét · $how · ${vm.format.label}", Modifier.weight(1f), color = C.fg2, fontSize = 12.sp, maxLines = 1)
                     Link("Làm lại") { vm.run() }
                 }
@@ -329,6 +342,7 @@ private fun Footer(vm: EditorViewModel, openPicker: () -> Unit) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
                     val note = when {
                         r != null -> "Đã đổi thông số · ảnh đang là kết quả lần trước"
+                        vm.apiOn -> "Gửi tới ${vm.apiLabel.ifEmpty { "API ngoài" }} · ảnh rời điện thoại, có tính phí"
                         vm.remoteOn && vm.remotePaired -> "Gửi tới ${vm.remoteName.ifEmpty { "máy tính" }} · nhanh hay chậm tuỳ máy"
                         vm.remoteOn -> "Chưa ghép nối máy tính"
                         else -> "Trên máy · ảnh không rời điện thoại"
@@ -409,8 +423,9 @@ private fun SimpleBody(vm: EditorViewModel, onHex: () -> Unit) {
             Note("Trên điện thoại chỉ vá được đốm nhỏ. Vết xước, nếp gãy: chọn mức 6 để máy tính vá.")
         }
     }
-    StepHeader("2", "Mức nét")
+    StepHeader("2", "Nguồn xử lý và mức nét")
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SourceBlock(vm)
         LevelSeg(vm)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Mức 6 chạy trên máy tính: " + if (vm.remotePaired) "${vm.remoteName} · đã ghép nối" else "chưa ghép nối",
@@ -440,6 +455,28 @@ private fun StepHeader(n: String, title: String) {
         Text(title, color = Color(0xFFE6E6E6), fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
     HorizontalDivider(color = C.line)
+}
+
+/** Nguồn xử lý (như bản PC 0.16): Trên máy / Máy chủ GPU / API ngoài; API ngoài chọn dịch vụ và nhập khoá. */
+@Composable
+private fun SourceBlock(vm: EditorViewModel) {
+    Seg(Source.entries, selected = { vm.source == it }, height = 44.dp, enabled = { !vm.busy }, onClick = { vm.chooseSource(it) }) { it, on ->
+        Text(it.label, color = if (on) Color.White else Color(0xFFC4C4C4), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+    when (vm.source) {
+        Source.LOCAL -> Note("Ảnh không rời điện thoại.")
+        Source.SERVER -> Note("Gửi ảnh tới máy tính của bạn hoặc GPU thuê (mức 6): " +
+            if (vm.remotePaired) "${vm.remoteName} · đã ghép nối." else "chưa ghép nối.")
+        Source.API -> {
+            val engines = vm.apiEngines
+            if (engines.isEmpty()) Note("Chưa có khoá API nào. Nhập khoá Gemini, OpenAI, Grok, fal.ai, Stability AI hoặc Replicate để dùng.")
+            else {
+                DropRow("Dịch vụ", vm.selectedEngine?.label.orEmpty(), engines.map { it.id to it.label }, !vm.busy, false) { vm.chooseEngine(it) }
+                vm.selectedEngine?.let { Note("${it.price}. ${it.note}. Mức nét không áp dụng. Mỗi lần làm nét sẽ hỏi lại trước khi gửi ảnh ra ngoài.") }
+            }
+            Link("Khoá API…") { vm.askApiKeys = true }
+        }
+    }
 }
 
 /** Thanh mức nét Tự động + 1–6, giống hệt ở hai chế độ. */
@@ -639,6 +676,9 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
             Item("") { Note("Cho ảnh thẻ, phông trơn một màu. Nền nhiều vật thể thì giữ nguyên.") },
         ), { c, r -> c.copy(bgColor = r.bgColor) },
             switch = s.bgColor != null, onSwitch = { on -> vm.setBackground(if (on) Backdrop.COLORS[1].second.toList() else null) }),
+        Group("src", "Nguồn xử lý", listOf(
+            Item("Nguồn xử lý") { Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { SourceBlock(vm) } },
+        ), { c, _ -> c }),
         Group("hq", "Chất lượng cao nhất", listOf(
             Item("Máy tính") {
                 Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -649,7 +689,7 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
                     SmallButton("Cài đặt") { vm.requestPair() }
                 }
             },
-            Item("") { Note("Gửi ảnh tới máy tính của bạn (mức 6). Gửi kèm máy chụp, phóng to, đối tượng, bộ preset, đổi nền, khôi phục, khử bóng da; tông mẫu áp trên điện thoại. Máy tính không bật thì app tự làm trên điện thoại.") },
+            Item("") { Note("Máy chủ GPU: gửi ảnh tới máy tính của bạn hoặc GPU thuê (mức 6). Gửi kèm máy chụp, phóng to, đối tượng, bộ preset, đổi nền, khôi phục, khử bóng da; tông mẫu áp trên điện thoại. Máy tính không bật thì app tự làm trên điện thoại.") },
         ), { c, _ -> c }, switch = vm.remoteOn, onSwitch = vm::setRemote),
         Group("save", "Lưu ảnh", buildList {
             add(Item("Định dạng") { SegRow("Định dạng", OutFormat.entries, { vm.format == it }, { it.label }) { vm.format = it } })

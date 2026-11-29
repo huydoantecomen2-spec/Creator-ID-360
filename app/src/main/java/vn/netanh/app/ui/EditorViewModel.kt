@@ -18,7 +18,9 @@ import ai.onnxruntime.OrtSession
 import org.opencv.core.Mat
 import vn.netanh.app.data.AppDb
 import vn.netanh.app.data.HistoryEntry
+import vn.netanh.app.data.ApiPrefs
 import vn.netanh.app.data.RemotePrefs
+import vn.netanh.app.io.FolderIo
 import vn.netanh.app.io.ImageError
 import vn.netanh.app.io.ImageIo
 import vn.netanh.app.io.OutFormat
@@ -42,11 +44,24 @@ import vn.netanh.core.Report
 import vn.netanh.core.Settings
 import vn.netanh.core.analyze
 import vn.netanh.core.recommend
+import vn.netanh.core.remote.ExternalApi
+import vn.netanh.core.remote.RemoteBatch
 import vn.netanh.core.remote.RemoteClient
 import java.io.File
 
 data class Result(val bitmap: Bitmap, val report: Report, val settings: Settings, val preset: Preset,
-    val remote: Boolean = false, val level: Int = 0)
+    val remote: Boolean = false, val level: Int = 0,
+    /** Tên API ngoài đang chọn lúc làm (rỗng = không dùng API ngoài); [apiUsed] false = API lỗi, đã làm trên điện thoại. */
+    val api: String = "", val apiUsed: Boolean = false)
+
+/** Nguồn xử lý (như bản PC 0.16): trên điện thoại, máy chủ GPU (PC của bạn hoặc GPU thuê), hoặc API ngoài bằng khoá của bạn. */
+enum class Source(val label: String) { LOCAL("Trên máy"), SERVER("Máy chủ GPU"), API("API ngoài") }
+
+/** Xử lý cả thư mục: [stage] CONFIRM (đã quét, chờ người dùng đồng ý gửi), RUN, DONE. */
+data class BatchState(val stage: Stage, val folder: String, val total: Int, val already: Int, val index: Int = 0,
+                      val message: String = "", val summary: String = "") {
+    enum class Stage { CONFIRM, RUN, DONE }
+}
 
 /** Loại ảnh ở chế độ Đơn giản: mỗi loại ứng với một preset (giống bản PC 0.12). */
 enum class Kind(val label: String, val hint: String, val preset: Preset) {
@@ -225,6 +240,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun useSuggestion() { chooseLevel(auto = true); chooseKind(Kind.AUTO) }
 
     fun chooseLevel(auto: Boolean, l: Int = level) {
+        if (apiOn) updateApiOn(false) // chọn mức nét = quay về Trên máy / Máy chủ GPU
         if (!auto && l == Levels.REMOTE && !remoteOn) prevLevel = level to levelAuto
         levelAuto = auto
         level = if (auto) autoLevel else l.coerceIn(1, Levels.REMOTE)
@@ -271,7 +287,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Đã đổi thông số sau lần làm nét gần nhất (nút chính quay về Làm nét). */
     val dirty: Boolean get() = current?.let { r ->
-        r.settings.copy(faceStyles = null) != settings.copy(faceStyles = null) || r.remote != remoteOn
+        r.settings.copy(faceStyles = null) != settings.copy(faceStyles = null) || r.remote != remoteOn || r.api != apiLabel
     } ?: true
 
     var savedUri by mutableStateOf<Uri?>(null); private set
@@ -327,11 +343,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val t = token
         val uri = sourceUri
         val remote = remoteOn && remotePrefs.paired && uri != null
-        busy = true; progress = if (remote) "Đang kết nối máy chủ…" else "Đang xử lý…"
+        val api = if (apiOn) selectedEngine else null
+        if (apiOn && api == null) { // chưa có khoá / chưa chọn dịch vụ
+            askApiKeys = true; message = "Chưa có khoá API ngoài. Nhập khoá, hoặc chọn nguồn khác."; return
+        }
+        if (api != null && api.id !in consented && consentOnce != api.id) { askConsent = api; return } // hỏi đồng ý rồi mới gửi ảnh ra ngoài
+        consentOnce = null
+        busy = true; progress = if (api != null) "Đang gửi tới ${api.label}…" else if (remote) "Đang kết nối máy chủ…" else "Đang xử lý…"
         job = viewModelScope.launch {
             try {
                 var fallbackNote: String? = null
-                val r = if (remote) {
+                val r = if (api != null) {
+                    try {
+                        processApi(src, s, p, t, api)
+                    } catch (e: Exception) { // API lỗi, hết credit, sai khoá, mất mạng (trừ Huỷ): tự xử lý trên điện thoại
+                        if (e is CancelledException) throw e
+                        val why = (e as? ExternalApi.ApiError)?.let { "(${it.code}) " }.orEmpty()
+                        fallbackNote = "${api.label} lỗi $why${e.message}. Đã xử lý trên điện thoại."
+                        progress = "API không dùng được, đang xử lý trên điện thoại…"
+                        processLocal(src, s, p, t)
+                    }
+                } else if (remote) {
                     try {
                         processRemote(uri!!, s, p, t)
                     } catch (e: Exception) { // mọi lỗi máy chủ / mạng (trừ Huỷ): tự xử lý trên điện thoại
@@ -343,7 +375,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         processLocal(src, s, p, t)
                     }
                 } else processLocal(src, s, p, t)
-                results = (results + r.copy(remote = remote, level = effectiveLevel)).takeLast(3) // giữ 3 bước hoàn tác cho đỡ tốn bộ nhớ
+                results = (results + r.copy(remote = remote, level = effectiveLevel, api = api?.label.orEmpty(),
+                    apiUsed = api != null && fallbackNote == null)).takeLast(3) // giữ 3 bước hoàn tác cho đỡ tốn bộ nhớ
                 message = fallbackNote ?: r.report.summary()
             } catch (e: CancelledException) {
                 message = "Đã huỷ."
@@ -408,6 +441,136 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { remoteStatus = "Đã kết nối ${remotePrefs.serverName}" }
         Result(bmp, rep, s, p)
     }
+
+    // ----- API ngoài (như bản PC 0.16): khoá do người dùng nhập, ảnh gửi thẳng tới dịch vụ, hỏi đồng ý trước
+
+    private val apiPrefs = ApiPrefs(app)
+    var apiOn by mutableStateOf(apiPrefs.apiOn); private set
+    var apiEngineId by mutableStateOf(apiPrefs.engine); private set
+    /** Dịch vụ dùng được (đã có khoá; Replicate cần thêm model). */
+    var apiEngines by mutableStateOf(ExternalApi.engines(apiPrefs.config())); private set
+    val selectedEngine: ExternalApi.Engine? get() = apiEngines.firstOrNull { it.id == apiEngineId } ?: apiEngines.firstOrNull()
+    val apiLabel: String get() = if (apiOn) selectedEngine?.label.orEmpty() else ""
+    var askApiKeys by mutableStateOf(false)
+    /** Dịch vụ đang chờ người dùng đồng ý gửi ảnh ra ngoài (hiện hộp đồng ý). */
+    var askConsent by mutableStateOf<ExternalApi.Engine?>(null); private set
+    /** Dịch vụ đã đồng ý "không hỏi lại" trong lần mở app này (không lưu xuống máy, như PC). */
+    private val consented = mutableSetOf<String>()
+
+    val source: Source get() = when { remoteOn -> Source.SERVER; apiOn -> Source.API; else -> Source.LOCAL }
+
+    private fun updateApiOn(on: Boolean) { apiOn = on; apiPrefs.apiOn = on }
+
+    fun chooseSource(s: Source) {
+        when (s) {
+            Source.LOCAL -> { updateApiOn(false); if (remoteOn) setRemote(false) }
+            Source.SERVER -> { updateApiOn(false); if (!remoteOn) setRemote(true) }
+            Source.API -> {
+                if (remoteOn) setRemote(false)
+                updateApiOn(true)
+                if (apiEngines.isEmpty()) askApiKeys = true
+            }
+        }
+    }
+
+    fun chooseEngine(id: String) { apiEngineId = id; apiPrefs.engine = id }
+
+    fun apiKeyMask(provider: String) = ApiPrefs.mask(apiPrefs.key(provider))
+    val replicateModel: String get() = apiPrefs.replicateModel
+    val cloudflareAccount: String get() = apiPrefs.cloudflareAccount
+    val cloudflareModel: String get() = apiPrefs.cloudflareModel
+
+    /** Lưu khoá: [key] null = giữ khoá cũ (chỉ đổi model), rỗng = xoá. */
+    fun saveApiKey(provider: String, key: String?, model: String? = null, account: String? = null) {
+        if (key != null) apiPrefs.setKey(provider, key)
+        if (provider == ExternalApi.REPLICATE && model != null) apiPrefs.replicateModel = model
+        if (provider == ExternalApi.CLOUDFLARE) { account?.let { apiPrefs.cloudflareAccount = it }; model?.let { apiPrefs.cloudflareModel = it } }
+        apiEngines = ExternalApi.engines(apiPrefs.config())
+        if (apiEngines.none { it.id == apiEngineId }) chooseEngine(apiEngines.firstOrNull()?.id.orEmpty())
+        if (apiOn && apiEngines.isEmpty()) updateApiOn(false)
+    }
+
+    fun consentAnswer(agree: Boolean, remember: Boolean) {
+        val e = askConsent ?: return
+        askConsent = null
+        if (!agree) { message = "Chưa gửi ảnh. Chọn Trên máy hoặc Máy chủ GPU nếu không muốn ảnh rời điện thoại."; return }
+        if (remember) consented += e.id
+        consentOnce = e.id
+        run()
+    }
+    private var consentOnce: String? = null
+
+    /** Gửi ảnh tới API ngoài: bỏ EXIF, thu nhỏ theo giới hạn dịch vụ, chờ kết quả. Ném ApiError để [run] tự xử lý trên máy. */
+    private suspend fun processApi(src: Mat, s: Settings, p: Preset, t: CancelToken, e: ExternalApi.Engine): Result = withContext(Dispatchers.IO) {
+        val orig = original ?: throw IllegalStateException("Chưa có ảnh")
+        val plan = ExternalApi.plan(e.id, orig.width, orig.height, s.upscale)
+        val (data, mime) = ImageIo.cleanForApi(orig, plan.width, plan.height, plan.maxBytes)
+        val t0 = System.currentTimeMillis()
+        val out = ExternalApi.run(e, apiPrefs.config(), data, mime, s.upscale, t, say = { msg -> viewModelScope.launch { progress = msg } })
+        val bmp = ImageIo.decodeApiResult(out) ?: throw ExternalApi.ApiError("bad_output", "API trả về dữ liệu không phải ảnh")
+        val lost = listOfNotNull("khử bóng da".takeIf { s.deshine > 0 }, "tông mẫu".takeIf { s.look != null && s.lookAmount > 0 },
+            "đổi nền".takeIf { s.bgColor != null }, "khôi phục ảnh cũ".takeIf { s.restoring })
+        val notes = listOf("Xử lý bằng ${e.label} (${e.price})",
+            "Chưa kiểm giữ khuôn mặt trên điện thoại: so Trước/Sau, thấy mặt bị đổi thì dùng Trên máy hoặc Máy chủ GPU") +
+            (if (lost.isEmpty()) emptyList() else listOf("Dịch vụ ngoài chỉ làm nét/phóng to: ${lost.joinToString(", ")} không áp dụng"))
+        Result(bmp, Report(Mode.UPSCALE, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, System.currentTimeMillis() - t0, notes), s, p)
+    }
+
+    // ----- xử lý cả thư mục qua máy chủ GPU
+
+    var batch by mutableStateOf<BatchState?>(null); private set
+    private var batchFolder: FolderIo? = null
+    private var batchItems: List<FolderIo.Entry> = emptyList()
+
+    /** Quét thư mục người dùng chọn, rồi chờ [confirmBatch] (hiện hộp đồng ý gửi cả thư mục tới máy chủ). */
+    fun pickFolder(tree: Uri, name: String) {
+        if (busy) return
+        if (!remotePrefs.paired) { askPair = true; message = "Cần ghép nối máy chủ GPU trước khi xử lý thư mục."; return }
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = FolderIo(getApplication<Application>(), tree)
+                    val items = f.images(); val done = f.existingOutputs()
+                    Triple(f, items, items.count { RemoteBatch.outName(it.name) in done })
+                }
+            }
+            r.onSuccess { (f, items, already) ->
+                if (items.isEmpty()) { message = "Thư mục không có ảnh (JPG, PNG, WebP, HEIC…) ở ngay trong nó."; return@onSuccess }
+                batchFolder = f; batchItems = items
+                batch = BatchState(BatchState.Stage.CONFIRM, name, items.size, already)
+            }.onFailure { message = "Không đọc được thư mục: ${it.message}" }
+        }
+    }
+
+    fun confirmBatch() {
+        val st = batch ?: return
+        val f = batchFolder ?: return
+        if (busy || st.stage != BatchState.Stage.CONFIRM) return
+        val items = batchItems
+        val s = settings.copy(faceStyles = activeSet.styles)
+        val extra = RemoteClient.extraParams(s, FaceStyles.stylesJson(activeSet))
+        val phone = if (phoneChoice == "auto") "auto" else phoneChoice
+        val c = RemoteClient(remotePrefs.address, remotePrefs.token)
+        val t = CancelToken(); token = t
+        busy = true; progress = "Đang gửi thư mục tới máy chủ…"
+        batch = st.copy(stage = BatchState.Stage.RUN, message = "Đang bắt đầu…")
+        job = viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) { runCatching { f.existingOutputs() }.getOrDefault(emptySet()) }
+            val sum = withContext(Dispatchers.IO) {
+                RemoteBatch.run(c, items.map { e -> RemoteBatch.Item(e.name) { f.read(e) } }, level = "6", phone = phone, upscale = s.upscale,
+                    maxSide = ImageIo.MAX_REMOTE_SIDE, extra = extra, exists = { it in done }, write = { n, b -> f.write(n, b) }, cancel = t) { i, total, msg ->
+                    viewModelScope.launch { batch?.takeIf { it.stage == BatchState.Stage.RUN }?.let { batch = it.copy(index = i, message = msg); progress = msg } }
+                }
+            }
+            if (sum.abortedKind == RemoteClient.Kind.UNAUTHORIZED) { remotePrefs.unpair(); syncRemote() } // máy tính đã huỷ ghép nối
+            batch = BatchState(BatchState.Stage.DONE, st.folder, st.total, st.already, items.size,
+                summary = sum.text() + ". Ảnh nằm trong thư mục ${FolderIo.OUT_DIR} bên trong thư mục đã chọn; ảnh gốc giữ nguyên." +
+                    " Tông mẫu và Nâng màu cảnh chỉ có khi làm từng ảnh trên điện thoại.")
+            busy = false; progress = ""
+        }
+    }
+
+    fun closeBatch() { if (batch?.stage != BatchState.Stage.RUN) { batch = null; batchFolder = null; batchItems = emptyList() } }
 
     // ----- máy chủ: "Chất lượng cao nhất" gửi ảnh lên máy tính có GPU
 
@@ -592,7 +755,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         // lần trước đang dùng mức 6 và còn ghép nối: giữ
-        if (remotePrefs.enabled && remotePrefs.paired) { levelAuto = false; level = Levels.REMOTE }
+        if (remotePrefs.enabled && remotePrefs.paired && !apiPrefs.apiOn) { levelAuto = false; level = Levels.REMOTE }
     }
 
     fun save(thenShare: Boolean = false) {

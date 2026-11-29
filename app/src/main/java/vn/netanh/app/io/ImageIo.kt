@@ -49,6 +49,40 @@ object ImageIo {
         }
         return java.io.ByteArrayOutputStream().also { decoded.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
     }
+
+    /**
+     * Ảnh gửi tới API ngoài: thu về cỡ [w]×[h] (không phóng to) rồi nén lại từ điểm ảnh nên mất toàn bộ EXIF (GPS, tên máy,
+     * thời gian), giống encode_clean của bản PC: PNG nếu nhỏ (≤ 1/3 giới hạn), không thì JPEG chất lượng giảm dần cho vừa
+     * [maxBytes]. Trả (byte, mime).
+     */
+    fun cleanForApi(src: Bitmap, w: Int, h: Int, maxBytes: Int): Pair<ByteArray, String> {
+        val b = if (w < src.width || h < src.height) Bitmap.createScaledBitmap(src, w, h, true) else src
+        try {
+            val png = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            if (png.size <= maxBytes / 3) return png to "image/png"
+            for (q in intArrayOf(95, 90, 85, 80, 70)) {
+                val jpg = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
+                if (jpg.size <= maxBytes) return jpg to "image/jpeg"
+            }
+            throw ImageError("Ảnh vẫn quá lớn sau khi nén cho API.")
+        } finally { if (b !== src) b.recycle() }
+    }
+
+    /** Giải mã ảnh API trả về, thu nhỏ nếu cạnh dài hơn [MAX_REMOTE_SIDE] (fal.ai có thể ra tới 16 MP). */
+    fun decodeApiResult(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_REMOTE_SIDE) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val side = max(bmp.width, bmp.height)
+        if (side <= MAX_REMOTE_SIDE) return bmp
+        val k = MAX_REMOTE_SIDE.toFloat() / side
+        return Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true)
+            .also { if (it !== bmp) bmp.recycle() }
+    }
+
     private const val MAX_DECODE_SIDE = 8192
     private val SUPPORTED = setOf("image/jpeg", "image/png", "image/webp", "image/bmp", "image/x-ms-bmp", "image/heic", "image/heif")
 
