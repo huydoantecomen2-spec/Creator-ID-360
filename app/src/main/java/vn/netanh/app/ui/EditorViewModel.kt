@@ -442,6 +442,76 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         Result(bmp, rep, s, p)
     }
 
+    // ----- Công cụ làm tay qua máy chủ PC (tab Da, Hình mặt, Trang điểm…; PC 0.30+, API "tab")
+
+    var showTools by mutableStateOf(false)
+    var serverTabs by mutableStateOf<List<RemoteClient.TabSpec>>(emptyList()); private set
+    var toolsStatus by mutableStateOf(""); private set
+
+    /** Mở hộp Công cụ: hỏi máy chủ danh sách tab (chưa ghép nối thì mở hộp ghép nối). */
+    fun openTools() {
+        if (!remotePrefs.paired) { requestPair(); message = "Cần ghép nối máy tính trước: các công cụ này chạy trên máy chủ PC."; return }
+        showTools = true; toolsStatus = "Đang hỏi máy chủ…"
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { RemoteClient(remotePrefs.address, remotePrefs.token, connectTimeoutMs = 2500).ping() }
+            }
+            r.onSuccess { i ->
+                serverTabs = i.tabs
+                toolsStatus = if (i.tabs.isEmpty()) "Máy chủ này chưa có công cụ làm tay: hãy cập nhật Beauty HDR trên máy tính lên bản 0.30 trở lên." else ""
+            }.onFailure { e ->
+                serverTabs = emptyList()
+                if ((e as? RemoteClient.RemoteError)?.kind == RemoteClient.Kind.UNAUTHORIZED) { remotePrefs.unpair(); syncRemote() }
+                toolsStatus = "Không kết nối được máy chủ: ${e.message}"
+            }
+        }
+    }
+
+    /** Chạy một tab trên ảnh HIỆN TẠI (kết quả gần nhất hoặc ảnh gốc); kết quả thành một bước, Hoàn tác bỏ được. */
+    fun runTab(tab: RemoteClient.TabSpec, params: Map<String, Any?>) {
+        if (busy) return
+        val base = current?.bitmap ?: original ?: return
+        val orig = original ?: return
+        token = CancelToken()
+        val t = token
+        busy = true; progress = "Đang gửi ảnh tới máy chủ…"
+        job = viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val bos = java.io.ByteArrayOutputStream()
+                    base.compress(Bitmap.CompressFormat.JPEG, 95, bos)
+                    RemoteClient(remotePrefs.address, remotePrefs.token).runTab(bos.toByteArray(), tab.key, params, cancel = t) { msg ->
+                        viewModelScope.launch { progress = msg }
+                    }
+                }
+                val touched = res.report["touched"] != false
+                @Suppress("UNCHECKED_CAST")
+                val skipped = (res.report["skipped"] as? List<Any?>)?.mapNotNull { it as? String } ?: emptyList()
+                if (!touched) {
+                    message = "${tab.label}: không có gì thay đổi." + if (skipped.isNotEmpty()) " " + skipped.joinToString("; ") else ""
+                } else {
+                    val bmp = BitmapFactory.decodeByteArray(res.jpeg, 0, res.jpeg.size)
+                        ?: throw RemoteClient.RemoteError(RemoteClient.Kind.SERVER, "ảnh máy chủ trả về bị hỏng")
+                    val notes = listOf("${tab.label} (máy chủ ${res.server.ifEmpty { remotePrefs.serverName }})") + skipped + res.notes
+                    val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, (res.seconds * 1000).toLong(), notes)
+                    results = (results + Result(bmp, rep, settings, preset, remote = true)).takeLast(3)
+                    message = tab.label + ": đã áp dụng." + if (skipped.isNotEmpty()) " " + skipped.joinToString("; ") else ""
+                }
+            } catch (e: CancelledException) {
+                message = "Đã huỷ."
+            } catch (e: RemoteClient.RemoteError) {
+                if (e.kind == RemoteClient.Kind.UNAUTHORIZED) { remotePrefs.unpair(); syncRemote() }
+                message = "${tab.label}: ${e.message}"
+            } catch (e: OutOfMemoryError) {
+                message = "Không đủ bộ nhớ khi làm ${tab.label}."
+            } catch (e: Exception) {
+                message = "${tab.label}: lỗi ${e.message}"
+            } finally {
+                busy = false; progress = ""
+            }
+        }
+    }
+
     // ----- API ngoài (như bản PC 0.16): khoá do người dùng nhập, ảnh gửi thẳng tới dịch vụ, hỏi đồng ý trước
 
     private val apiPrefs = ApiPrefs(app)

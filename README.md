@@ -1,4 +1,12 @@
-# Beauty HDR Android: bản 0.10 (trên máy + máy chủ tuỳ chọn)
+# Beauty HDR Android: bản 0.12 (trên máy + máy chủ tuỳ chọn)
+
+## Mới trong 0.12.0 (2026-11-29)
+
+- **Công cụ làm đẹp (máy chủ PC)** trong menu ⋮: chạy các tab làm tay của PC 0.30.0 trên ảnh đang xem: Da, Hình mặt, Mắt·răng·tóc, Dáng người, Chân dung LK, Trang điểm, Thay áo. Danh sách tab, thanh, lựa chọn do máy chủ báo (`info.tabs`), nên PC thêm thanh thì app tự có. Mỗi lần Áp dụng là một bước, Hoàn tác trong menu (giữ 3 bước). Cần máy tính chạy Beauty HDR PC 0.30 trở lên ở chế độ máy chủ và đã ghép nối. Hợp đồng API: `API_TAB.md` của bản PC 0.30.0. Phụ kiện chưa hỗ trợ qua API.
+- **Lõi Da bằng Kotlin** (`core/Skin.kt`: mịn, mụn, nám, tàn nhang, sẹo, quầng thâm), cổng từ `skin.py` PC 0.30.0, kết quả khớp bản PC 64 dB trên ảnh thử. **Chưa nối vào giao diện** (sẽ có ở bản sau); mặt nạ da của điện thoại kém ParseNet bên PC. Xem `docs/NGHIEN_CUU_DA.md`.
+- Chưa có: Trang điểm, Hình mặt, Thay áo, LK chạy ngay trên điện thoại (không cần máy chủ); tab 10 chỗ như PC; chọn vùng mặt thủ công.
+- Chưa kiểm: chạy trên máy thật; hộp Công cụ với máy chủ PC thật (mới thử với máy chủ giả theo hợp đồng API). APK chỉ ký debug.
+
 
 
 ## Sửa lỗi 0.11.1: "ria" trên môi trên (2026-11-27)
