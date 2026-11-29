@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -230,6 +231,7 @@ fun EditorScreen(vm: EditorViewModel, onHistory: () -> Unit) {
     if (vm.askApiKeys) ApiKeysDialog(vm) { vm.askApiKeys = false }
     vm.askConsent?.let { ApiConsentDialog(vm, it) }
     vm.batch?.let { BatchDialog(vm, it) }
+    if (vm.showTools) ServerToolsDialog(vm) { vm.showTools = false }
     if (showPresets) PresetManagerDialog(vm) { showPresets = false }
     if (showHex) HexDialog(vm) { showHex = false }
 }
@@ -267,6 +269,7 @@ private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () ->
                 DropdownMenuItem({ Text("Hoàn tác") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
                 DropdownMenuItem({ Text("Đóng ảnh") }, { menu = false; vm.close() }, enabled = !vm.busy && o != null)
                 HorizontalDivider(color = C.border)
+                DropdownMenuItem({ Text("Công cụ làm đẹp (máy chủ PC)…") }, { menu = false; vm.openTools() }, enabled = !vm.busy && o != null)
                 DropdownMenuItem({ Text("Xử lý cả thư mục (máy chủ GPU)…") }, { menu = false; onFolder() }, enabled = !vm.busy)
                 DropdownMenuItem({ Text("Máy chủ trên máy tính…") }, { menu = false; vm.requestPair() })
                 DropdownMenuItem({ Text("Khoá API ngoài…") }, { menu = false; vm.askApiKeys = true })
@@ -746,6 +749,53 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
         Text(text, color = Color(0xFFCFCFCF), fontSize = 13.sp, lineHeight = 16.sp)
         if (hint != null) Text(hint, color = C.fg2, fontSize = 11.sp, lineHeight = 14.sp)
     }
+}
+
+/**
+ * Công cụ làm tay chạy trên máy chủ PC (Da, Hình mặt, Mắt·răng·tóc, Trang điểm, Dáng người, Thay áo, LK…). Danh sách tab, thanh và
+ * lựa chọn do máy chủ báo (info.tabs) nên PC thêm thanh thì app tự có. Mỗi lần bấm Áp dụng là một bước trên ảnh hiện tại.
+ */
+@Composable
+private fun ServerToolsDialog(vm: EditorViewModel, onClose: () -> Unit) {
+    val tabs = vm.serverTabs
+    var sel by remember(tabs) { mutableStateOf(tabs.firstOrNull()?.key) }
+    val tab = tabs.firstOrNull { it.key == sel }
+    val values = remember(tab?.key) { mutableStateMapOf<String, Int>().also { m -> tab?.sliders?.forEach { m[it.key] = it.default } } }
+    val choices = remember(tab?.key) { mutableStateMapOf<String, String>().also { m -> tab?.options?.forEach { o -> o.values.firstOrNull()?.let { m[o.key] = it.first } } } }
+    AlertDialog(onDismissRequest = { if (!vm.busy) onClose() }, shape = Square, containerColor = C.panel,
+        title = { Text("Công cụ làm đẹp (máy chủ PC)") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (vm.toolsStatus.isNotEmpty()) Note(vm.toolsStatus)
+                if (tabs.isNotEmpty()) {
+                    DropRow("Công cụ", tab?.label.orEmpty(), tabs.map { it.key to it.label }, !vm.busy, false) { sel = it }
+                    Note("Làm trên ảnh đang xem; mỗi lần Áp dụng là một bước, Hoàn tác trong menu ⋮. Thanh = 0 thì không đổi gì.")
+                    tab?.options?.forEach { o ->
+                        val cur = choices[o.key]
+                        DropRow(o.label, o.values.firstOrNull { it.first == cur }?.second.orEmpty(), o.values, !vm.busy, false) { choices[o.key] = it }
+                    }
+                    tab?.sliders?.forEach { sl ->
+                        val v = values[sl.key] ?: sl.default
+                        SliderRow(sl.label, v.toDouble(), sl.min.toFloat()..sl.max.toFloat(), v.toString(), v != sl.default, !vm.busy) {
+                            values[sl.key] = it.toInt()
+                        }
+                    }
+                }
+                if (vm.busy) Note(vm.progress)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = tab != null && !vm.busy, onClick = {
+                val t = tab ?: return@TextButton
+                val params = LinkedHashMap<String, Any?>()
+                params.putAll(choices); params.putAll(values)
+                vm.runTab(t, params)
+            }) { Text("Áp dụng", color = C.accLink) }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (vm.busy) vm.cancel() else onClose() }) { Text(if (vm.busy) "Huỷ việc" else "Đóng", color = C.fg) }
+        },
+    )
 }
 
 @Composable
