@@ -1,0 +1,20 @@
+{
+ "face_px": 437.5,
+ "amounts": {
+  "smooth": 0.4,
+  "acne": 0.7,
+  "melasma": 0.6,
+  "freckle": 0.5,
+  "scar": 0.4,
+  "eyebag": 0.35
+ },
+ "stats": {
+  "da_acne": 0.0,
+  "da_freckle": 0.005585344057193923,
+  "da_scar": 0.008835653953702904,
+  "da_melasma": 0.0,
+  "da_n_acne": 0.0,
+  "da_n_freckle": 10.0,
+  "da_n_scar": 17.0
+ }
+}
