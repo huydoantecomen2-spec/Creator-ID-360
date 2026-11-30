@@ -123,8 +123,8 @@ object Restore {
         return a + (pos - lo) * (b - a)
     }
 
-    /** Ảnh đen trắng (hoặc nâu đỏ một màu): vùng giữa ảnh gần như không có màu thật. */
-    fun isMono(img: Mat): Boolean {
+    /** Độ lệch hướng màu (Lab a/b, phân vị 5–95 %) vùng giữa ảnh: ~0 với ảnh đen trắng thật, 15–25 với ảnh màu nhạt, 40+ với ảnh màu. */
+    fun monoSpread(img: Mat): Double {
         val h = img.rows(); val w = img.cols()
         val core = img.submat((h * .2).toInt(), (h * .8).toInt(), (w * .2).toInt(), (w * .8).toInt())
         val s = Mat(); Imgproc.resize(core, s, Size(160.0, 160.0), 0.0, 0.0, Imgproc.INTER_AREA)
@@ -132,7 +132,25 @@ object Restore {
         val px = ByteArray(160 * 160 * 3); lab.get(0, 0, px); lab.release()
         val a = FloatArray(160 * 160) { (px[3 * it + 1].toInt() and 0xff) - 128f }.also { it.sort() }
         val b = FloatArray(160 * 160) { (px[3 * it + 2].toInt() and 0xff) - 128f }.also { it.sort() }
-        return hypot(pct(a, 95.0) - pct(a, 5.0), pct(b, 95.0) - pct(b, 5.0)) < 22.0
+        return hypot(pct(a, 95.0) - pct(a, 5.0), pct(b, 95.0) - pct(b, 5.0))
+    }
+
+    const val MONO_SPREAD = 22.0
+    /** Từ mức này trở xuống là đen trắng thật (gồm ảnh nâu đỏ một màu): bỏ hết màu. */
+    const val MONO_SURE = 5.0
+    /** Từ mức này trở lên fade() xử lý như ảnh màu (kéo giãn, cân trắng, tăng rực) chứ không bỏ màu; giữa hai mức giảm mượt. */
+    const val MONO_COLOUR = 12.0
+
+    /** Ảnh đen trắng (hoặc nâu đỏ một màu): vùng giữa ảnh gần như không có màu thật. */
+    fun isMono(img: Mat): Boolean = monoSpread(img) < MONO_SPREAD
+
+    /**
+     * Mức "bỏ màu" 0..1 của nhánh đen trắng: 1 với ảnh đen trắng thật, giảm mượt về 0 khi ảnh có chút màu. Ảnh màu nhạt (chụp
+     * thiếu sáng, tường xám, da nhợt) trước đây bị coi là đen trắng và bị ép thành xám hoàn toàn.
+     */
+    fun monoWeight(spread: Double): Double {
+        val t = ((spread - MONO_SURE) / (MONO_COLOUR - MONO_SURE)).coerceIn(0.0, 1.0)
+        return 1.0 - t * t * (3 - 2 * t)
     }
 
     /** Phục hồi ảnh phai/ám màu. [amount] 0..1, [sat]: tăng độ rực (ảnh màu). Trả (ảnh, ghi chú). */
@@ -144,7 +162,9 @@ object Restore {
         val px = ByteArray(n * 3); img.get(0, 0, px)
         fun v(i: Int, c: Int) = (px[3 * i + c].toInt() and 0xff) / 255f
         val out = FloatArray(n * 3)
-        if (isMono(img)) {
+        val spread = monoSpread(img)
+        if (spread < MONO_COLOUR) {
+            val gw = monoWeight(spread) * am // ảnh màu nhạt giữ lại phần màu của nó
             val g = FloatArray(n) { 0.114f * v(it, 0) + 0.587f * v(it, 1) + 0.299f * v(it, 2) }
             val core = FloatArray((h - 2 * my) * (w - 2 * mx))
             var j = 0
@@ -153,7 +173,7 @@ object Restore {
             val lo = pct(core, 0.5); val hi = max(pct(core, 99.5), lo + 0.25)
             for (i in 0 until n) {
                 val y = ((g[i] - lo * 0.9) / (hi - lo * 0.9)).coerceIn(0.0, 1.0)
-                for (c in 0 until 3) out[3 * i + c] = (v(i, c) * (1 - am) + y * am).toFloat()
+                for (c in 0 until 3) out[3 * i + c] = (v(i, c) * (1 - gw) + y * gw).toFloat()
             }
             return toU8(out, h, w) to "ảnh đen trắng: chuẩn mức sáng, gỡ ám màu giấy"
         }

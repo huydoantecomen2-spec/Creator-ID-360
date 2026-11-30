@@ -1,5 +1,9 @@
 # Beauty HDR Android: bản 0.12 (trên máy + máy chủ tuỳ chọn)
 
+## Sửa trong 0.12.1 (2026-11-30)
+
+- **Khôi phục ảnh cũ không còn ép ảnh màu nhạt thành đen trắng.** Trước đây ảnh có độ lệch màu vùng giữa dưới 22 (chụp thiếu sáng, tường xám, da nhợt) bị coi là đen trắng và ép xám hoàn toàn khi Hồi màu phai = 100 (ảnh thật của huy: 21,26). Nay chỉ ảnh dưới 5 mới bỏ hết màu, 5–12 giữ một phần màu, từ 12 trở lên xử lý như ảnh màu (`Restore.monoWeight`). Test: ảnh màu nhạt giữ màu, ảnh đen trắng thật vẫn về xám. Bản PC 0.35 dùng ngưỡng 22 như cũ: đã báo thread PC.
+
 ## Mới trong 0.12.0 (2026-11-29)
 
 - **Công cụ làm đẹp (máy chủ PC)** trong menu ⋮: chạy các tab làm tay của PC 0.30.0 trên ảnh đang xem: Da, Hình mặt, Mắt·răng·tóc, Dáng người, Chân dung LK, Trang điểm, Thay áo. Danh sách tab, thanh, lựa chọn do máy chủ báo (`info.tabs`), nên PC thêm thanh thì app tự có. Mỗi lần Áp dụng là một bước, Hoàn tác trong menu (giữ 3 bước). Cần máy tính chạy Beauty HDR PC 0.30 trở lên ở chế độ máy chủ và đã ghép nối. Hợp đồng API: `API_TAB.md` của bản PC 0.30.0. Phụ kiện chưa hỗ trợ qua API.
