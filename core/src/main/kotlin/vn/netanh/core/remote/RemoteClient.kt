@@ -51,7 +51,10 @@ class RemoteClient(
     data class TabSlider(val key: String, val label: String, val min: Int, val max: Int, val default: Int)
 
     /** Lựa chọn của tab (kiểu trang điểm, kiểu áo, màu): [values] là các giá trị máy chủ nhận. */
-    data class TabOption(val key: String, val label: String, val values: List<Pair<String, String>>)
+    data class TabOption(val key: String, val label: String, val values: List<Pair<String, String>>, val type: String = "select") {
+        /** Ô nhập chữ: [type] "color" (chuỗi #RRGGBB) hoặc "text"; còn lại là ô chọn trong [values]. */
+        val isText: Boolean get() = type == "color" || type == "text"
+    }
 
     data class TabSpec(val key: String, val label: String, val sliders: List<TabSlider>, val options: List<TabOption>)
 
@@ -287,14 +290,17 @@ class RemoteClient(
             val options = (o["options"] as? List<*>)?.mapNotNull { x ->
                 val m = x as? Map<*, *> ?: return@mapNotNull null
                 val k = m["key"] as? String ?: return@mapNotNull null
-                val vals = (m["values"] as? List<*>)?.mapNotNull { v ->
+                // nhãn từng giá trị: value_labels dạng {giá trị: nhãn} hoặc danh sách cùng thứ tự với values
+                val labels = m["value_labels"]
+                val rawVals = m["values"] as? List<*> ?: emptyList<Any?>()
+                val vals = rawVals.mapIndexedNotNull { i, v ->
                     when (v) {
-                        is String -> v to v
+                        is String -> v to ((labels as? Map<*, *>)?.get(v) as? String ?: (labels as? List<*>)?.getOrNull(i) as? String ?: v)
                         is Map<*, *> -> (v["value"] as? String ?: v["key"] as? String)?.let { it to (v["label"] as? String ?: it) }
                         else -> null
                     }
-                } ?: emptyList()
-                TabOption(k, m["label"] as? String ?: k, vals)
+                }
+                TabOption(k, m["label"] as? String ?: k, vals, m["type"] as? String ?: "select")
             } ?: emptyList()
             TabSpec(key, o["label"] as? String ?: key, sliders, options)
         } ?: emptyList()

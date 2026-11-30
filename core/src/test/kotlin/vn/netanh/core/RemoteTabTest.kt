@@ -26,6 +26,8 @@ class RemoteTabTest {
                                                           {"key":"hinh","label":"Hình","min":-100,"max":100,"default":0}],"options":[]},
                       {"key":"makeup","label":"Trang điểm","sliders":[],
                        "options":[{"key":"level","label":"Mức","values":["nhe","vua",{"value":"dam","label":"Đậm"}]},{"bad":1}]},
+                      {"key":"nen","label":"Thay nền","sliders":[],"options":[{"key":"color","label":"Màu nền","type":"color"},
+                        {"key":"style","label":"Kiểu","values":["phang","tam"],"value_labels":{"phang":"Phẳng","tam":"Gradient tâm"}}]},
                       {"label":"hỏng"}]}""".toByteArray()
             x.responseHeaders.add("Content-Type", "application/json"); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) }
         }
@@ -47,11 +49,15 @@ class RemoteTabTest {
 
     @Test fun infoListsTabs() {
         val t = client().info().tabs
-        assertEquals(listOf("da", "makeup"), t.map { it.key }) // mục không có khoá bị bỏ
+        assertEquals(listOf("da", "makeup", "nen"), t.map { it.key }) // mục không có khoá bị bỏ
         assertEquals(listOf("app_smooth", "hinh"), t[0].sliders.map { it.key })
         assertEquals(-100, t[0].sliders[1].min)
         assertEquals(listOf("nhe" to "nhe", "vua" to "vua", "dam" to "Đậm"), t[1].options[0].values)
         assertEquals(1, t[1].options.size)
+        val nen = t[2].options
+        assertTrue(nen[0].isText && nen[0].type == "color")
+        assertEquals(listOf("phang" to "Phẳng", "tam" to "Gradient tâm"), nen[1].values)
+        assertTrue(!nen[1].isText)
     }
 
     @Test fun runTabSendsTabAndParams() {
