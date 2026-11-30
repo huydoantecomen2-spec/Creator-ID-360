@@ -235,6 +235,24 @@ class Enhancer(
     }
 
     /**
+     * Làm đẹp da ([Skin]: mịn, mụn, nám, tàn nhang, sẹo, quầng thâm) ngay trên điện thoại, mọi mặt dò được (tối đa
+     * [Settings.maxFaces]). [amounts] khoá theo [Skin.SLIDERS], 0..1. Trả (ảnh mới hoặc chính [img], số mặt đã làm).
+     * Không dò được mặt thì trả [img] và ghi vào [notes].
+     */
+    fun localSkin(img: Mat, amounts: Map<String, Double>, maxFaces: Int, notes: MutableList<String>, check: () -> Unit = {}): Pair<Mat, Int> {
+        if (Skin.SLIDERS.none { (amounts[it] ?: 0.0) > 1e-3 }) return img to 0
+        val faces = runCatching { faceDetector?.detect(img) }.getOrNull().orEmpty()
+        val sel = selectFaces(faces, maxFaces).filter { it.ok && it.width >= Thresholds.MIN_FACE_PX }
+        if (sel.isEmpty()) { notes += "Không dò được khuôn mặt đủ lớn: chưa làm đẹp da"; return img to 0 }
+        val out = img.clone()
+        val n = try { Skin.applyToImage(out, sel.map { it.landmarks }, sel.map { it.width }, sel.map { amounts }, check) }
+        catch (e: Throwable) { out.release(); throw e }
+        if (n == 0) { out.release(); return img to 0 }
+        notes += "Làm đẹp da $n khuôn mặt (trên điện thoại)"
+        return out to n
+    }
+
+    /**
      * Sửa phơi sáng ([Exposure]: ảnh quá tối, quá sáng, ngược sáng), rồi bộ lọc theo hãng ([Phone]): cân bằng trắng + sửa
      * tông da trong vùng mặt + bão hoà; độ nét nhân hệ số của hãng. Mặt (nếu có bộ dò) là mốc sáng cho sửa phơi sáng và
      * được bỏ khỏi ước lượng ám màu vì da vốn ấm. Trả (ảnh, thông số đã chỉnh độ nét, khung mặt dò được).

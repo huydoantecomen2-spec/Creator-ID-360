@@ -42,6 +42,7 @@ import vn.netanh.core.Phone
 import vn.netanh.core.Preset
 import vn.netanh.core.Report
 import vn.netanh.core.Settings
+import vn.netanh.core.Skin
 import vn.netanh.core.analyze
 import vn.netanh.core.recommend
 import vn.netanh.core.remote.ExternalApi
@@ -62,6 +63,9 @@ data class BatchState(val stage: Stage, val folder: String, val total: Int, val 
                       val message: String = "", val summary: String = "") {
     enum class Stage { CONFIRM, RUN, DONE }
 }
+
+/** Khoá công cụ chạy trên điện thoại trong hộp Công cụ (không trùng khoá tab của máy chủ). */
+const val LOCAL_DA = "local:da"
 
 /** Loại ảnh ở chế độ Đơn giản: mỗi loại ứng với một preset (giống bản PC 0.12). */
 enum class Kind(val label: String, val hint: String, val preset: Preset) {
@@ -448,10 +452,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var serverTabs by mutableStateOf<List<RemoteClient.TabSpec>>(emptyList()); private set
     var toolsStatus by mutableStateOf(""); private set
 
-    /** Mở hộp Công cụ: hỏi máy chủ danh sách tab (chưa ghép nối thì mở hộp ghép nối). */
+    /** Công cụ chạy ngay trên điện thoại, không cần máy chủ: tab Da (cổng Kotlin của skin.py PC, mặt nạ da theo màu da). */
+    val localTabs: List<RemoteClient.TabSpec> = listOf(
+        RemoteClient.TabSpec(LOCAL_DA, "Da (chạy trên điện thoại)",
+            Skin.SLIDERS.map { RemoteClient.TabSlider(it, Skin.LABELS.getValue(it), 0, 100, 0) }, emptyList()))
+    val allTabs: List<RemoteClient.TabSpec> get() = localTabs + serverTabs
+
+    /** Mở hộp Công cụ: công cụ trên điện thoại luôn có; đã ghép nối thì hỏi thêm danh sách tab của máy chủ PC. */
     fun openTools() {
-        if (!remotePrefs.paired) { requestPair(); message = "Cần ghép nối máy tính trước: các công cụ này chạy trên máy chủ PC."; return }
-        showTools = true; toolsStatus = "Đang hỏi máy chủ…"
+        showTools = true
+        if (!remotePrefs.paired) {
+            serverTabs = emptyList()
+            toolsStatus = "Chưa ghép nối máy tính: chỉ có công cụ chạy trên điện thoại. Ghép nối ở menu ⋮ › Máy chủ trên máy tính để có thêm Hình mặt, Trang điểm, Thay áo…"
+            return
+        }
+        toolsStatus = "Đang hỏi máy chủ…"
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching { RemoteClient(remotePrefs.address, remotePrefs.token, connectTimeoutMs = 2500).ping() }
@@ -467,6 +482,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun runLocalSkin(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap, t: CancelToken) {
+        if (!aiReady) { message = "Model dò mặt chưa nạp xong, thử lại sau vài giây."; return }
+        val amounts = Skin.SLIDERS.associateWith { ((params[it] as? Number)?.toDouble() ?: 0.0) / 100.0 }
+        val notes = mutableListOf<String>()
+        val t0 = System.currentTimeMillis()
+        val bmp = withContext(Dispatchers.Default) {
+            val m = ImageIo.toMat(base)
+            try {
+                val (out, n) = enhancer.localSkin(m, amounts, settings.maxFaces, notes, t::check)
+                if (n == 0) null else ImageIo.toBitmap(out).also { if (out !== m) out.release() }
+            } finally { m.release() }
+        }
+        if (bmp == null) { message = notes.firstOrNull() ?: "${tab.label}: không có gì thay đổi."; return }
+        val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, System.currentTimeMillis() - t0, notes)
+        results = (results + Result(bmp, rep, settings, preset)).takeLast(3)
+        message = "${tab.label}: đã áp dụng."
+    }
+
     /** Chạy một tab trên ảnh HIỆN TẠI (kết quả gần nhất hoặc ảnh gốc); kết quả thành một bước, Hoàn tác bỏ được. */
     fun runTab(tab: RemoteClient.TabSpec, params: Map<String, Any?>) {
         if (busy) return
@@ -477,6 +510,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         busy = true; progress = "Đang gửi ảnh tới máy chủ…"
         job = viewModelScope.launch {
             try {
+                if (tab.key == LOCAL_DA) { runLocalSkin(tab, params, base, orig, t); return@launch }
                 val res = withContext(Dispatchers.IO) {
                     val bos = java.io.ByteArrayOutputStream()
                     base.compress(Bitmap.CompressFormat.JPEG, 95, bos)
