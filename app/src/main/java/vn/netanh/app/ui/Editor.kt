@@ -266,7 +266,7 @@ private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () ->
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Thêm", tint = C.fg) }
             DropdownMenu(menu, { menu = false }, shape = Square, containerColor = C.ctl) {
-                DropdownMenuItem({ Text("Hoàn tác") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
+                DropdownMenuItem({ Text("Hoàn tác" + if (vm.results.size > 1) " (${vm.results.size} bước)" else "") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
                 DropdownMenuItem({ Text("Đóng ảnh") }, { menu = false; vm.close() }, enabled = !vm.busy && o != null)
                 HorizontalDivider(color = C.border)
                 DropdownMenuItem({ Text("Công cụ làm đẹp…") }, { menu = false; vm.openTools() }, enabled = !vm.busy && o != null)
