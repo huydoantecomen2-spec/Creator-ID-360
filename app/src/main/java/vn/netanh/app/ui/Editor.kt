@@ -266,7 +266,7 @@ private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () ->
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Thêm", tint = C.fg) }
             DropdownMenu(menu, { menu = false }, shape = Square, containerColor = C.ctl) {
-                DropdownMenuItem({ Text("Hoàn tác") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
+                DropdownMenuItem({ Text("Hoàn tác" + if (vm.results.size > 1) " (${vm.results.size} bước)" else "") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
                 DropdownMenuItem({ Text("Đóng ảnh") }, { menu = false; vm.close() }, enabled = !vm.busy && o != null)
                 HorizontalDivider(color = C.border)
                 DropdownMenuItem({ Text("Công cụ làm đẹp…") }, { menu = false; vm.openTools() }, enabled = !vm.busy && o != null)
@@ -761,7 +761,7 @@ private fun ServerToolsDialog(vm: EditorViewModel, onClose: () -> Unit) {
     var sel by remember(tabs) { mutableStateOf(tabs.firstOrNull()?.key) }
     val tab = tabs.firstOrNull { it.key == sel }
     val values = remember(tab?.key) { mutableStateMapOf<String, Int>().also { m -> tab?.sliders?.forEach { m[it.key] = it.default } } }
-    val choices = remember(tab?.key) { mutableStateMapOf<String, String>().also { m -> tab?.options?.forEach { o -> o.values.firstOrNull()?.let { m[o.key] = it.first } } } }
+    val choices = remember(tab?.key) { mutableStateMapOf<String, String>().also { m -> tab?.options?.forEach { o -> if (o.type == "color") m[o.key] = "#FFFFFF" else o.values.firstOrNull()?.let { m[o.key] = it.first } } } }
     AlertDialog(onDismissRequest = { if (!vm.busy) onClose() }, shape = Square, containerColor = C.panel,
         title = { Text("Công cụ làm đẹp") },
         text = {
@@ -772,7 +772,12 @@ private fun ServerToolsDialog(vm: EditorViewModel, onClose: () -> Unit) {
                     Note("Làm trên ảnh đang xem; mỗi lần Áp dụng là một bước, Hoàn tác trong menu ⋮. Thanh = 0 thì không đổi gì.")
                     tab?.options?.forEach { o ->
                         val cur = choices[o.key]
-                        DropRow(o.label, o.values.firstOrNull { it.first == cur }?.second.orEmpty(), o.values, !vm.busy, false) { choices[o.key] = it }
+                        if (o.isText) {
+                            OutlinedTextField(cur.orEmpty(), { choices[o.key] = it.take(40) }, label = { Text(o.label + if (o.type == "color") " (#RRGGBB)" else "") },
+                                singleLine = true, enabled = !vm.busy, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            DropRow(o.label, o.values.firstOrNull { it.first == cur }?.second.orEmpty(), o.values, !vm.busy, false) { choices[o.key] = it }
+                        }
                     }
                     tab?.sliders?.forEach { sl ->
                         val v = values[sl.key] ?: sl.default

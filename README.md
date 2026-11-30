@@ -1,4 +1,12 @@
-# Beauty HDR Android: bản 0.13 (trên máy + máy chủ tuỳ chọn)
+# Beauty HDR Android: bản 0.14 (trên máy + máy chủ tuỳ chọn)
+
+## Mới trong 0.14.0 (2026-11-30)
+
+- **Đen trắng, sepia, chỉnh tông chạy trên điện thoại** (Công cụ làm đẹp › "Đen trắng, sepia, chỉnh tông"): cổng từ tab Khôi phục ảnh cũ PC 0.35.0 (`core/OldTone.kt`), khớp bản PC chính xác trên ảnh thử.
+- **Cắt ảnh thẻ + tờ in trên điện thoại** (Công cụ làm đẹp › "Cắt ảnh thẻ + tờ in"): 6 cỡ chuẩn (2×3, 3×4, 3,5×4,5, 4×6, 5×5, 3,3×4,8), xoay thẳng mắt, căn mặt, 300 dpi; tờ in 10×15, 13×18 hoặc A4 có vạch cắt. Cổng từ `idphoto.py` PC (`core/IdPhoto.kt`), khớp bản PC ở mức điểm ảnh. Chiều cao đầu chỉ ước từ khung mặt, chưa có kiểm tra đạt chuẩn như PC; tự đối chiếu quy định nơi nộp. Chọn tờ in thì thêm một bước tờ in, Hoàn tác để lấy ảnh cắt lẻ.
+- **Hoàn tác nhiều bước**: giữ tối đa 10 bước (ảnh lớn thì ít hơn, tổng ~150 triệu điểm ảnh); menu hiện số bước.
+- **Công cụ máy chủ hiểu tab mới của PC** (`nen` thay nền, `khoiphuc`, `accessory`): ô nhập màu (#RRGGBB) và chữ, nhãn giá trị. Cần PC có bản vá API tab mới (sau 0.35.0); chưa thử với máy chủ thật.
+- Chưa thử trên máy thật. APK ký debug.
 
 ## Mới trong 0.13.0 (2026-11-30)
 

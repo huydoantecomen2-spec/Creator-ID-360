@@ -36,12 +36,14 @@ import vn.netanh.core.CancelToken
 import vn.netanh.core.CancelledException
 import vn.netanh.core.Enhancer
 import vn.netanh.core.FaceDetector
+import vn.netanh.core.IdPhoto
 import vn.netanh.core.Mode
 import vn.netanh.core.OrtSuperRes
 import vn.netanh.core.Phone
 import vn.netanh.core.Preset
 import vn.netanh.core.Report
 import vn.netanh.core.Settings
+import vn.netanh.core.OldTone
 import vn.netanh.core.Skin
 import vn.netanh.core.analyze
 import vn.netanh.core.recommend
@@ -55,6 +57,13 @@ data class Result(val bitmap: Bitmap, val report: Report, val settings: Settings
     /** Tên API ngoài đang chọn lúc làm (rỗng = không dùng API ngoài); [apiUsed] false = API lỗi, đã làm trên điện thoại. */
     val api: String = "", val apiUsed: Boolean = false)
 
+/** Lịch sử bước: tối đa 10 bước và tổng ~150 triệu điểm ảnh (ảnh lớn thì ít bước hơn); luôn giữ ít nhất 2. */
+internal fun capHistory(list: List<Result>): List<Result> {
+    var l = list.takeLast(10)
+    while (l.size > 2 && l.sumOf { it.bitmap.width.toLong() * it.bitmap.height } > 150_000_000L) l = l.drop(1)
+    return l
+}
+
 /** Nguồn xử lý (như bản PC 0.16): trên điện thoại, máy chủ GPU (PC của bạn hoặc GPU thuê), hoặc API ngoài bằng khoá của bạn. */
 enum class Source(val label: String) { LOCAL("Trên máy"), SERVER("Máy chủ GPU"), API("API ngoài") }
 
@@ -66,6 +75,8 @@ data class BatchState(val stage: Stage, val folder: String, val total: Int, val 
 
 /** Khoá công cụ chạy trên điện thoại trong hộp Công cụ (không trùng khoá tab của máy chủ). */
 const val LOCAL_DA = "local:da"
+const val LOCAL_TONE = "local:tone"
+const val LOCAL_ID = "local:idphoto"
 
 /** Loại ảnh ở chế độ Đơn giản: mỗi loại ứng với một preset (giống bản PC 0.12). */
 enum class Kind(val label: String, val hint: String, val preset: Preset) {
@@ -380,7 +391,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } else processLocal(src, s, p, t)
                 results = (results + r.copy(remote = remote, level = effectiveLevel, api = api?.label.orEmpty(),
-                    apiUsed = api != null && fallbackNote == null)).takeLast(3) // giữ 3 bước hoàn tác cho đỡ tốn bộ nhớ
+                    apiUsed = api != null && fallbackNote == null)).let(::capHistory) // giữ tối đa 10 bước, tổng ảnh ≤ ~150 triệu điểm
                 message = fallbackNote ?: r.report.summary()
             } catch (e: CancelledException) {
                 message = "Đã huỷ."
@@ -455,7 +466,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Công cụ chạy ngay trên điện thoại, không cần máy chủ: tab Da (cổng Kotlin của skin.py PC, mặt nạ da theo màu da). */
     val localTabs: List<RemoteClient.TabSpec> = listOf(
         RemoteClient.TabSpec(LOCAL_DA, "Da (chạy trên điện thoại)",
-            Skin.SLIDERS.map { RemoteClient.TabSlider(it, Skin.LABELS.getValue(it), 0, 100, 0) }, emptyList()))
+            Skin.SLIDERS.map { RemoteClient.TabSlider(it, Skin.LABELS.getValue(it), 0, 100, 0) }, emptyList()),
+        RemoteClient.TabSpec(LOCAL_TONE, "Đen trắng, sepia, chỉnh tông (trên điện thoại)",
+            listOf(RemoteClient.TabSlider("color", "Mức màu", 0, 100, 100), RemoteClient.TabSlider("tone", "Chỉnh tông", 0, 100, 0)),
+            listOf(RemoteClient.TabOption("color_mode", "Màu", listOf("keep" to "Giữ nguyên màu", "bw" to "Đen trắng", "sepia" to "Sepia")))),
+        RemoteClient.TabSpec(LOCAL_ID, "Cắt ảnh thẻ + tờ in (trên điện thoại)", emptyList(),
+            listOf(RemoteClient.TabOption("size", "Cỡ ảnh", IdPhoto.SIZES.map { it.key to it.label }),
+                RemoteClient.TabOption("sheet", "Xếp tờ in", listOf("none" to "Không xếp (chỉ ảnh cắt)") + IdPhoto.SHEETS.map { it.key to it.value.first }))))
     val allTabs: List<RemoteClient.TabSpec> get() = localTabs + serverTabs
 
     /** Mở hộp Công cụ: công cụ trên điện thoại luôn có; đã ghép nối thì hỏi thêm danh sách tab của máy chủ PC. */
@@ -482,6 +499,54 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Cắt ảnh thẻ theo cỡ chuẩn (IdPhoto, cổng từ PC); chọn tờ in thì thêm một bước tờ in (Hoàn tác để lấy lại ảnh cắt). */
+    private suspend fun runLocalId(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap) {
+        if (!aiReady) { message = "Model dò mặt chưa nạp xong, thử lại sau vài giây."; return }
+        val size = IdPhoto.SIZES.firstOrNull { it.key == params["size"] } ?: IdPhoto.SIZES[1]
+        val sheet = (params["sheet"] as? String)?.takeIf { it in IdPhoto.SHEETS }
+        val t0 = System.currentTimeMillis()
+        val out = withContext(Dispatchers.Default) {
+            val m = ImageIo.toMat(base)
+            try {
+                val face = IdPhoto.pickFace(enhancer.faceDetector?.let { d -> runCatching { d.detect(m) }.getOrNull() }.orEmpty())
+                    ?: return@withContext null
+                val c = IdPhoto.crop(m, face, size)
+                val photo = ImageIo.toBitmap(c.img)
+                val sh = sheet?.let { k -> IdPhoto.makeSheet(c.img, k).let { (mat, n) -> ImageIo.toBitmap(mat).also { mat.release() } to n } }
+                c.img.release()
+                photo to sh
+            } finally { m.release() }
+        }
+        if (out == null) { message = "Không thấy khuôn mặt trong ảnh để cắt ảnh thẻ."; return }
+        val (photo, sh) = out
+        val ms = System.currentTimeMillis() - t0
+        results = (results + Result(photo, Report(Mode.MANUAL, 1.0, photo.width, photo.height, ms,
+            listOf("Ảnh thẻ ${size.label}, 300 dpi (ước đầu từ khung mặt, tự đối chiếu quy định của nơi nộp)")), settings, preset)).let(::capHistory)
+        if (sh != null) results = (results + Result(sh.first, Report(Mode.MANUAL, 1.0, sh.first.width, sh.first.height, ms,
+            listOf("Tờ in ${IdPhoto.SHEETS.getValue(sheet!!).first}: ${sh.second} ảnh, có vạch cắt")), settings, preset)).let(::capHistory)
+        message = "${tab.label}: xong" + (sh?.let { ", tờ in ${it.second} ảnh. Hoàn tác 1 bước để lấy lại ảnh cắt lẻ." } ?: ".")
+    }
+
+    /** Đen trắng, sepia, chỉnh tông (OldTone, cổng từ tab Khôi phục ảnh cũ PC 0.35); không cần dò mặt. */
+    private suspend fun runLocalTone(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap) {
+        val mode = params["color_mode"] as? String ?: "keep"
+        val color = ((params["color"] as? Number)?.toDouble() ?: 0.0) / 100.0
+        val tone = ((params["tone"] as? Number)?.toDouble() ?: 0.0) / 100.0
+        val t0 = System.currentTimeMillis()
+        val bmp = withContext(Dispatchers.Default) {
+            val m = ImageIo.toMat(base)
+            try {
+                val out = OldTone.apply(m, mode, color, tone)
+                if (out === m) null else ImageIo.toBitmap(out).also { out.release() }
+            } finally { m.release() }
+        }
+        if (bmp == null) { message = "${tab.label}: không có gì thay đổi (chọn Đen trắng hoặc Sepia, hoặc kéo Chỉnh tông)."; return }
+        val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, System.currentTimeMillis() - t0,
+            listOf("Đen trắng, sepia, chỉnh tông (trên điện thoại)"))
+        results = (results + Result(bmp, rep, settings, preset)).let(::capHistory)
+        message = "${tab.label}: đã áp dụng."
+    }
+
     private suspend fun runLocalSkin(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap, t: CancelToken) {
         if (!aiReady) { message = "Model dò mặt chưa nạp xong, thử lại sau vài giây."; return }
         val amounts = Skin.SLIDERS.associateWith { ((params[it] as? Number)?.toDouble() ?: 0.0) / 100.0 }
@@ -496,7 +561,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (bmp == null) { message = notes.firstOrNull() ?: "${tab.label}: không có gì thay đổi."; return }
         val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, System.currentTimeMillis() - t0, notes)
-        results = (results + Result(bmp, rep, settings, preset)).takeLast(3)
+        results = (results + Result(bmp, rep, settings, preset)).let(::capHistory)
         message = "${tab.label}: đã áp dụng."
     }
 
@@ -511,6 +576,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 if (tab.key == LOCAL_DA) { runLocalSkin(tab, params, base, orig, t); return@launch }
+                if (tab.key == LOCAL_ID) { runLocalId(tab, params, base, orig); return@launch }
+                if (tab.key == LOCAL_TONE) { runLocalTone(tab, params, base, orig); return@launch }
                 val res = withContext(Dispatchers.IO) {
                     val bos = java.io.ByteArrayOutputStream()
                     base.compress(Bitmap.CompressFormat.JPEG, 95, bos)
@@ -528,7 +595,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         ?: throw RemoteClient.RemoteError(RemoteClient.Kind.SERVER, "ảnh máy chủ trả về bị hỏng")
                     val notes = listOf("${tab.label} (máy chủ ${res.server.ifEmpty { remotePrefs.serverName }})") + skipped + res.notes
                     val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, (res.seconds * 1000).toLong(), notes)
-                    results = (results + Result(bmp, rep, settings, preset, remote = true)).takeLast(3)
+                    results = (results + Result(bmp, rep, settings, preset, remote = true)).let(::capHistory)
                     message = tab.label + ": đã áp dụng." + if (skipped.isNotEmpty()) " " + skipped.joinToString("; ") else ""
                 }
             } catch (e: CancelledException) {
