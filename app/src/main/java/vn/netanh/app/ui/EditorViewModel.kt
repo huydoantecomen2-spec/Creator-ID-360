@@ -42,6 +42,7 @@ import vn.netanh.core.Phone
 import vn.netanh.core.Preset
 import vn.netanh.core.Report
 import vn.netanh.core.Settings
+import vn.netanh.core.OldTone
 import vn.netanh.core.Skin
 import vn.netanh.core.analyze
 import vn.netanh.core.recommend
@@ -66,6 +67,7 @@ data class BatchState(val stage: Stage, val folder: String, val total: Int, val 
 
 /** Khoá công cụ chạy trên điện thoại trong hộp Công cụ (không trùng khoá tab của máy chủ). */
 const val LOCAL_DA = "local:da"
+const val LOCAL_TONE = "local:tone"
 
 /** Loại ảnh ở chế độ Đơn giản: mỗi loại ứng với một preset (giống bản PC 0.12). */
 enum class Kind(val label: String, val hint: String, val preset: Preset) {
@@ -455,7 +457,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Công cụ chạy ngay trên điện thoại, không cần máy chủ: tab Da (cổng Kotlin của skin.py PC, mặt nạ da theo màu da). */
     val localTabs: List<RemoteClient.TabSpec> = listOf(
         RemoteClient.TabSpec(LOCAL_DA, "Da (chạy trên điện thoại)",
-            Skin.SLIDERS.map { RemoteClient.TabSlider(it, Skin.LABELS.getValue(it), 0, 100, 0) }, emptyList()))
+            Skin.SLIDERS.map { RemoteClient.TabSlider(it, Skin.LABELS.getValue(it), 0, 100, 0) }, emptyList()),
+        RemoteClient.TabSpec(LOCAL_TONE, "Đen trắng, sepia, chỉnh tông (trên điện thoại)",
+            listOf(RemoteClient.TabSlider("color", "Mức màu", 0, 100, 100), RemoteClient.TabSlider("tone", "Chỉnh tông", 0, 100, 0)),
+            listOf(RemoteClient.TabOption("color_mode", "Màu", listOf("keep" to "Giữ nguyên màu", "bw" to "Đen trắng", "sepia" to "Sepia")))))
     val allTabs: List<RemoteClient.TabSpec> get() = localTabs + serverTabs
 
     /** Mở hộp Công cụ: công cụ trên điện thoại luôn có; đã ghép nối thì hỏi thêm danh sách tab của máy chủ PC. */
@@ -480,6 +485,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 toolsStatus = "Không kết nối được máy chủ: ${e.message}"
             }
         }
+    }
+
+    /** Đen trắng, sepia, chỉnh tông (OldTone, cổng từ tab Khôi phục ảnh cũ PC 0.35); không cần dò mặt. */
+    private suspend fun runLocalTone(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap) {
+        val mode = params["color_mode"] as? String ?: "keep"
+        val color = ((params["color"] as? Number)?.toDouble() ?: 0.0) / 100.0
+        val tone = ((params["tone"] as? Number)?.toDouble() ?: 0.0) / 100.0
+        val t0 = System.currentTimeMillis()
+        val bmp = withContext(Dispatchers.Default) {
+            val m = ImageIo.toMat(base)
+            try {
+                val out = OldTone.apply(m, mode, color, tone)
+                if (out === m) null else ImageIo.toBitmap(out).also { out.release() }
+            } finally { m.release() }
+        }
+        if (bmp == null) { message = "${tab.label}: không có gì thay đổi (chọn Đen trắng hoặc Sepia, hoặc kéo Chỉnh tông)."; return }
+        val rep = Report(Mode.MANUAL, bmp.width.toDouble() / orig.width, bmp.width, bmp.height, System.currentTimeMillis() - t0,
+            listOf("Đen trắng, sepia, chỉnh tông (trên điện thoại)"))
+        results = (results + Result(bmp, rep, settings, preset)).takeLast(3)
+        message = "${tab.label}: đã áp dụng."
     }
 
     private suspend fun runLocalSkin(tab: RemoteClient.TabSpec, params: Map<String, Any?>, base: Bitmap, orig: Bitmap, t: CancelToken) {
@@ -511,6 +536,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 if (tab.key == LOCAL_DA) { runLocalSkin(tab, params, base, orig, t); return@launch }
+                if (tab.key == LOCAL_TONE) { runLocalTone(tab, params, base, orig); return@launch }
                 val res = withContext(Dispatchers.IO) {
                     val bos = java.io.ByteArrayOutputStream()
                     base.compress(Bitmap.CompressFormat.JPEG, 95, bos)
