@@ -1,4 +1,10 @@
-# Beauty HDR Android: bản 0.12 (trên máy + máy chủ tuỳ chọn)
+# Beauty HDR Android: bản 0.13 (trên máy + máy chủ tuỳ chọn)
+
+## Mới trong 0.13.0 (2026-11-30)
+
+- **Tab Da chạy ngay trên điện thoại** (menu ⋮ › Công cụ làm đẹp › "Da (chạy trên điện thoại)"): 6 thanh mịn da, xoá mụn, giảm nám, giảm tàn nhang, mờ sẹo, giảm quầng thâm; mặc định 0 (không đổi ảnh). Cổng từ `skin.py` PC 0.30.0 (`core/Skin.kt`), khớp bản PC 64 dB trên ảnh thử. Mỗi lần Áp dụng là một bước, Hoàn tác trong menu. Không cần máy chủ. Mặt nạ da theo màu da + elip mặt (PC dùng ParseNet) nên viền có thể sót hoặc lấn nhẹ. Chưa thử trên máy thật.
+- Hộp Công cụ mở được cả khi chưa ghép nối máy tính (chỉ có công cụ trên điện thoại).
+- Kiểm kê chức năng so với PC 0.35.0: `KIEM_KE_CHUC_NANG.md` (thư mục phát hành).
 
 ## Sửa trong 0.12.1 (2026-11-30)
 

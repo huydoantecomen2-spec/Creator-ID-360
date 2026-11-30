@@ -269,7 +269,7 @@ private fun TopBar(vm: EditorViewModel, openPicker: () -> Unit, onHistory: () ->
                 DropdownMenuItem({ Text("Hoàn tác") }, { menu = false; vm.undo() }, enabled = !vm.busy && vm.results.isNotEmpty())
                 DropdownMenuItem({ Text("Đóng ảnh") }, { menu = false; vm.close() }, enabled = !vm.busy && o != null)
                 HorizontalDivider(color = C.border)
-                DropdownMenuItem({ Text("Công cụ làm đẹp (máy chủ PC)…") }, { menu = false; vm.openTools() }, enabled = !vm.busy && o != null)
+                DropdownMenuItem({ Text("Công cụ làm đẹp…") }, { menu = false; vm.openTools() }, enabled = !vm.busy && o != null)
                 DropdownMenuItem({ Text("Xử lý cả thư mục (máy chủ GPU)…") }, { menu = false; onFolder() }, enabled = !vm.busy)
                 DropdownMenuItem({ Text("Máy chủ trên máy tính…") }, { menu = false; vm.requestPair() })
                 DropdownMenuItem({ Text("Khoá API ngoài…") }, { menu = false; vm.askApiKeys = true })
@@ -757,13 +757,13 @@ private fun ProBody(vm: EditorViewModel, onPresets: () -> Unit, onHex: () -> Uni
  */
 @Composable
 private fun ServerToolsDialog(vm: EditorViewModel, onClose: () -> Unit) {
-    val tabs = vm.serverTabs
+    val tabs = vm.allTabs
     var sel by remember(tabs) { mutableStateOf(tabs.firstOrNull()?.key) }
     val tab = tabs.firstOrNull { it.key == sel }
     val values = remember(tab?.key) { mutableStateMapOf<String, Int>().also { m -> tab?.sliders?.forEach { m[it.key] = it.default } } }
     val choices = remember(tab?.key) { mutableStateMapOf<String, String>().also { m -> tab?.options?.forEach { o -> o.values.firstOrNull()?.let { m[o.key] = it.first } } } }
     AlertDialog(onDismissRequest = { if (!vm.busy) onClose() }, shape = Square, containerColor = C.panel,
-        title = { Text("Công cụ làm đẹp (máy chủ PC)") },
+        title = { Text("Công cụ làm đẹp") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (vm.toolsStatus.isNotEmpty()) Note(vm.toolsStatus)

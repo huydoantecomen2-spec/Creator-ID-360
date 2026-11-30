@@ -40,4 +40,19 @@ class SkinTest {
         val out = Skin.retouch(img, Port010Test.gray("skin_mask.png"), null, emptyMap(), 400.0)
         assertTrue(out === img)
     }
+
+    @Test fun applyToImageTouchesOnlyChosenFace() {
+        val img = CoreTest.res("shine_faces.png")
+        val lms = Android08Test.landmarks().map { lm -> Array(5) { j -> doubleArrayOf(lm[j][0] * 2, lm[j][1] * 2) } }
+        val out = img.clone()
+        val am = Skin.DEFAULTS
+        val n = Skin.applyToImage(out, lms, listOf(122.0, 124.0), listOf(am, emptyMap()))
+        assertEquals(1, n)
+        val d = org.opencv.core.Mat(); org.opencv.core.Core.absdiff(img, out, d)
+        val other = CoreTest.mean(d.submat(org.opencv.core.Rect(600, 0, 360, 564)))
+        val face = CoreTest.mean(d.submat(org.opencv.core.Rect(180, 0, 180, 200)))
+        println("Da theo mặt: đổi trong mặt $face, mặt không bật $other")
+        assertEquals(0.0, other, 1e-9)
+        assertTrue(face > 0.0)
+    }
 }
